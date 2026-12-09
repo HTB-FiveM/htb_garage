@@ -3,8 +3,9 @@
 local frameworkName
 Framework, frameworkName = LoadAdapter("framework", Config.RolePlayFramework or "auto")
 
--- The database tables differ per framework, so the queries come with it
-Queries = LoadAdapter("queries", frameworkName)
+-- Where vehicles and impounds are kept: by default the framework's own database tables
+-- (Bridge/data/sql.lua with the framework's Bridge/queries)
+Data = LoadAdapter("data", Config.Data or frameworkName)
 
 local wantedKeys = Config.VehicleKeys or "auto"
 

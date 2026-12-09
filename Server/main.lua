@@ -4,15 +4,8 @@ local pendingImpounds = {} -- [playerId] = { plate, networkId, expires }
 
 local garageDebug = false
 
--- The framework's queries (Bridge/queries), registered with the database once it's ready
-local qu = Queries
-MySQL.ready(function()
-	for _, entry in pairs(qu) do
-		MySQL.Async.store(entry.query, function(id)
-			entry.handle = id
-		end)
-	end
-end)
+-- Vehicles and impounds are read and written through the data adapter (Bridge/data): the
+-- framework's database through oxmysql, or another store. See Bridge/registry.lua.
 
 local sec = Config.Security
 
@@ -99,7 +92,12 @@ end
 -- Corruption prevention: is the vehicle owned by this player, on any of their characters?
 -- ESX multicharacter stores "char1:<license>", "char2:<license>" ... so compare the person
 -- behind the identifier, and also against every identifier the connection has.
+-- A framework whose identifiers don't carry the person (character ids) answers it itself with the
+-- optional ownsIdentifier(playerId, identifier).
 local function ownsOnAnyCharacter(playerId, ownerIdentifier)
+	if Framework.ownsIdentifier then
+		return Framework.ownsIdentifier(playerId, ownerIdentifier) == true
+	end
 	local owner = personId(ownerIdentifier)
 	if not owner then
 		return false
@@ -180,11 +178,7 @@ local function restoreIfNotSpawned(ticket)
 			return
 		end
 
-		MySQL.update.await(qu.SqlSetVehicleStored.handle, {
-			["@stored"] = 1,
-			["@identifier"] = ticket.identifier,
-			["@plate"] = ticket.plate,
-		})
+		Data.setStored(ticket.identifier, ticket.plate, true)
 		if garageDebug then
 			print(("[htb_garage] Spawn of %s never appeared; returned it to the garage"):format(ticket.plate))
 		end
@@ -246,13 +240,8 @@ Security.RegisterCallback(
 	function(playerId, plate, newName)
 		newName = Security.CleanString(newName, sec.MaxVehicleNameLength)
 
-		-- The query only updates vehicles owned by this player
-		local affected = MySQL.update.await(qu.SqlSetVehicleName.handle, {
-			["@newName"] = newName,
-			["@identifier"] = Framework.getIdentifier(playerId),
-			["@plate"] = plate,
-		})
-		return affected ~= nil and affected > 0
+		-- Only the caller's own vehicle is renamed
+		return Data.setName(Framework.getIdentifier(playerId), plate, newName)
 	end
 )
 
@@ -269,7 +258,7 @@ Security.RegisterCallback(
 			return false
 		end
 
-		local record = MySQL.single.await(qu.SqlGetVehicleByPlate.handle, { ["@plate"] = clean })
+		local record = Data.getVehicleByPlate(clean)
 		local identifier = Framework.getIdentifier(playerId)
 		local owned = record ~= nil and identifier ~= nil and record.owner == identifier
 
@@ -292,10 +281,7 @@ Security.RegisterCallback(
 			return nil
 		end
 
-		local results = MySQL.query.await(qu.SqlGetAllVehicles.handle, {
-			["@identifier"] = Framework.getIdentifier(playerId),
-			["@type"] = vehicleType,
-		})
+		local results = Data.getGarageVehicles(Framework.getIdentifier(playerId), vehicleType)
 
 		return results or {}
 	end
@@ -310,10 +296,7 @@ Security.RegisterCallback(
 		local eventName = Ev("takeOut")
 		local identifier = Framework.getIdentifier(playerId)
 
-		local vehicle = MySQL.single.await(qu.SqlGetVehicle.handle, {
-			["@identifier"] = identifier,
-			["@plate"] = plate,
-		})
+		local vehicle = Data.getOwnedVehicle(identifier, plate)
 		if not vehicle then
 			return nil -- not this player's vehicle (or it was just sold while the menu was open)
 		end
@@ -366,11 +349,7 @@ Security.RegisterCallback(
 				clearTracked(vehicle.plate)
 			end
 
-			MySQL.update.await(qu.SqlSetVehicleStored.handle, {
-				["@stored"] = 0,
-				["@identifier"] = identifier,
-				["@plate"] = vehicle.plate,
-			})
+			Data.setStored(identifier, vehicle.plate, false)
 			issueSpawnTicket(playerId, identifier, vehicle.plate, vehicle.vehicle)
 
 			return vehicle
@@ -494,7 +473,7 @@ Security.RegisterCallback(
 		return Security.WithLock("vehicle:" .. Security.NormalisePlate(plate), function()
 			-- Anyone may return an owned vehicle (saves the owner a retrieval fee), but it must
 			-- be a real owned vehicle and must still be the same model that was saved
-			local record = MySQL.single.await(qu.SqlGetVehicleByPlate.handle, { ["@plate"] = plate })
+			local record = Data.getVehicleByPlate(plate)
 			if not record then
 				notify(playerId, _U("cannot_store_vehicle"))
 				return
@@ -523,11 +502,7 @@ Security.RegisterCallback(
 				return
 			end
 
-			MySQL.update.await(qu.SqlSaveAndStoreVehicle.handle, {
-				["@vehicle"] = encoded,
-				["@stored"] = 1,
-				["@plate"] = record.plate,
-			})
+			Data.saveAndStore(record.plate, encoded)
 
 			-- The server removes the vehicle itself, after giving the driver time to climb out
 			Citizen.CreateThread(function()
@@ -622,13 +597,9 @@ Security.RegisterCallback(
 		end
 
 		-- Both identifiers come from the server, never from the client
-		local affected = MySQL.update.await(qu.SqlTransferOwnership.handle, {
-			["@newOwner"] = Framework.getIdentifier(buyerId),
-			["@currentOwner"] = Framework.getIdentifier(playerId),
-			["@plate"] = plate,
-		})
+		local sold = Data.transfer(Framework.getIdentifier(playerId), Framework.getIdentifier(buyerId), plate)
 
-		if not affected or affected == 0 then
+		if not sold then
 			return false, "Failed to sell vehicle " .. plate
 		end
 
@@ -671,9 +642,7 @@ Security.RegisterCallback(
 		end
 
 		-- Read the plate from the real vehicle rather than trusting the client
-		local record = MySQL.single.await(qu.SqlGetVehicleByPlate.handle, {
-			["@plate"] = trim(GetVehicleNumberPlateText(entity)),
-		})
+		local record = Data.getVehicleByPlate(trim(GetVehicleNumberPlateText(entity)))
 		if not record then
 			notify(playerId, _U("citizen_vehicle_only_impound"))
 			return
@@ -775,23 +744,19 @@ Security.RegisterCallback(
 				return
 			end
 
-			if MySQL.single.await(qu.SqlGetActiveImpoundByPlate.handle, { ["@plate"] = pending.plate }) then
+			if Data.getActiveImpound(pending.plate) then
 				notify(playerId, _U("already_impounded"))
 				return
 			end
 
-			MySQL.insert.await(qu.SqlAddImpoundEntry.handle, {
-				["@vehiclePlate"] = pending.plate,
-				["@impoundName"] = impoundData.impoundId,
-				["@reasonForImpound"] = reason,
-				["@releaseDateTime"] = os.date("%Y-%m-%d %H:%M:%S", GetTimePlusHours(expiryHours)),
-				["@allowPersonalUnimpound"] = impoundData.allowPersonalUnimpound == true,
-				["@priceToRelease"] = price,
-				["@impoundedByUser"] = Framework.getIdentifier(playerId),
-			})
-			MySQL.update.await(qu.SqlImpoundVehicle.handle, {
-				["@pound"] = 1,
-				["@plate"] = pending.plate,
+			Data.impound({
+				plate = pending.plate,
+				impoundName = impoundData.impoundId,
+				reason = reason,
+				releaseAt = GetTimePlusHours(expiryHours),
+				allowPersonalUnimpound = impoundData.allowPersonalUnimpound == true,
+				price = price,
+				impoundedBy = Framework.getIdentifier(playerId),
 			})
 
 			pendingImpounds[playerId] = nil
@@ -838,9 +803,7 @@ Security.RegisterCallback(
 			-- Never trust the client's copy of the impound record: look it up and confirm
 			-- the requesting player owns the vehicle and it is actually impounded.
 			local identifier = Framework.getIdentifier(playerId)
-			local impound = MySQL.single.await(qu.SqlGetActiveImpoundByPlate.handle, {
-				["@plate"] = vehicle.plate,
-			})
+			local impound = Data.getActiveImpound(vehicle.plate)
 			if not impound or impound.owner ~= identifier then
 				notify(playerId, _U("no_vehicles_impounded"))
 				return
@@ -887,14 +850,9 @@ Security.RegisterCallback(
 				DeleteEntity(stray)
 			end
 
-			MySQL.update.await(qu.SqlReleaseImpoundVehicle.handle, {
-				["@plate"] = vehicle.plate,
-			})
+			Data.releaseImpound(vehicle.plate)
 
-			local fullVehicle = MySQL.single.await(qu.SqlGetVehicle.handle, {
-				["@identifier"] = identifier,
-				["@plate"] = vehicle.plate,
-			})
+			local fullVehicle = Data.getOwnedVehicle(identifier, vehicle.plate)
 			issueSpawnTicket(playerId, identifier, fullVehicle.plate, fullVehicle.vehicle)
 
 			return fullVehicle, spawn
@@ -920,9 +878,7 @@ Security.RegisterCallback(
 		end
 
 		return Security.WithLock("vehicle:" .. Security.NormalisePlate(vehicle.plate), function()
-			local impound = MySQL.single.await(qu.SqlGetActiveImpoundByPlate.handle, {
-				["@plate"] = vehicle.plate,
-			})
+			local impound = Data.getActiveImpound(vehicle.plate)
 			if not impound then
 				return
 			end
@@ -939,9 +895,7 @@ Security.RegisterCallback(
 				return
 			end
 
-			MySQL.update.await(qu.SqlReleaseImpoundVehicle.handle, {
-				["@plate"] = vehicle.plate,
-			})
+			Data.releaseImpound(vehicle.plate)
 
 			return ("Vehicle %s has been returned to the owner"):format(vehicle.plate)
 		end)
@@ -964,10 +918,7 @@ Security.RegisterCallback(
 			return nil
 		end
 
-		local vehicles = MySQL.query.await(qu.SqlGetImpoundedPlayerVehicles.handle, {
-			["@license"] = Framework.getIdentifier(playerId),
-			["@impoundName"] = impoundName,
-		}) or {}
+		local vehicles = Data.getImpoundedVehicles(Framework.getIdentifier(playerId), impoundName) or {}
 
 		for _, veh in pairs(vehicles) do
 			local releaseTs = ParseDateTime(veh.releaseDateTime)
@@ -1049,7 +1000,7 @@ Security.RegisterCallback("getReleaseList", { cooldownMs = 1000 }, function(play
 		return
 	end
 
-	local vehicles = MySQL.query.await(qu.SqlGetAllActiveImpounds.handle, {}) or {}
+	local vehicles = Data.getActiveImpounds() or {}
 	for _, veh in ipairs(vehicles) do
 		local h, m, s = GetTimeRemaining(ParseDateTime(veh.releaseDateTime))
 		veh.expired = h == 0 and m == 0 and s == 0
@@ -1086,7 +1037,7 @@ Security.RegisterCallback(
 		end
 
 		return Security.WithLock("vehicle:" .. Security.NormalisePlate(plate), function()
-			local impound = MySQL.single.await(qu.SqlGetActiveImpoundByPlate.handle, { ["@plate"] = plate })
+			local impound = Data.getActiveImpound(plate)
 			if not impound then
 				notify(playerId, _U("impound_release_not_held"))
 				return
@@ -1099,7 +1050,7 @@ Security.RegisterCallback(
 			end
 
 			local lot = Config.Impounds[impound.impoundName]
-			local record = MySQL.single.await(qu.SqlGetVehicleByPlate.handle, { ["@plate"] = plate })
+			local record = Data.getVehicleByPlate(plate)
 			local props = record and decodeProps(record.vehicle)
 			local model = props and modelHash(props.model)
 			if not lot or not model then
@@ -1138,7 +1089,7 @@ Security.RegisterCallback(
 			-- Mods, colours, damage etc. are applied by whichever client owns it (Client/impound.lua)
 			Entity(entity).state:set("htb_garage:props", props, true)
 
-			MySQL.update.await(qu.SqlReleaseImpoundVehicle.handle, { ["@plate"] = record.plate })
+			Data.releaseImpound(record.plate)
 			setTracked(record.plate, NetworkGetNetworkIdFromEntity(entity))
 
 			local ownerId = findOnlinePlayer(impound.owner)

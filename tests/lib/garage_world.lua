@@ -193,6 +193,7 @@ function World.new(opts)
 		waypoints = {},
 		resources = opts.resources or {},
 		config = opts.config or {}, -- applied over Config.lua after it loads
+		fakeExports = opts.exports or {}, -- other resources' exports: [resource] = { fn = function(self, ...) }
 	}, World)
 	return w
 end
@@ -1078,6 +1079,11 @@ function World:startServer(opts)
 			exports[name] = fn
 		end,
 		__index = function(_, resource)
+			-- another resource's exports, faked by a spec (World.new({ exports = { [resource] = { ... } } }))
+			local fake = w.fakeExports[resource]
+			if fake then
+				return fake
+			end
 			error("the server called an export of " .. tostring(resource) .. ", which the tests don't fake", 2)
 		end,
 	})
@@ -1187,6 +1193,13 @@ function World:startServer(opts)
 		end,
 	})
 	loadInto(env, "Bridge/queries/esx.lua")
+	-- The ESX tables through oxmysql (faked above): the SQL data adapter with ESX's queries
+	loadInto(env, "Bridge/data/sql.lua")
+	env.Config.Data = env.Config.Data or "esx"
+	-- More adapters a spec wants (another framework's, another store's), picked by its config
+	for _, path in ipairs(opts.adapters or {}) do
+		loadInto(env, path)
+	end
 	env.RegisterAdapter("keys", "test", {
 		detect = function()
 			return true
@@ -1374,6 +1387,10 @@ function World:_startClient(player, files)
 	end
 	env.exports = setmetatable({}, {
 		__index = function(_, resource)
+			local fake = w.fakeExports[resource]
+			if fake then
+				return fake
+			end
 			error("the client called an export of " .. tostring(resource) .. ", which the tests don't fake", 2)
 		end,
 	})
@@ -1665,6 +1682,9 @@ function World:_startClient(player, files)
 			player.notifications[#player.notifications + 1] = { message = message, kind = kind }
 		end,
 	})
+	for _, path in ipairs(self.clientAdapters or {}) do
+		loadInto(env, path)
+	end
 	loadInto(env, "Bridge/init_client.lua")
 	loadInto(env, "Client/utils.lua")
 	loadInto(env, "Client/zones.lua")

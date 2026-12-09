@@ -133,6 +133,11 @@ Config.Security = {
 -- and Bridge/queries (copy the esx ones). Bridge/registry.lua lists what each must provide.
 Config.RolePlayFramework = "esx"
 
+-- Where vehicles and impounds are kept. Leave it nil for the framework's own database tables
+-- (Bridge/data/sql.lua runs the framework's Bridge/queries through oxmysql). Another store
+-- registers its own "data" adapter (Bridge/registry.lua lists its functions) and is named here.
+Config.Data = nil
+
 -- Who shows notifications:
 --      framework       ESX's or QBCore's own (the game's feed when running without one)
 --      ox_lib          ox_lib notifications

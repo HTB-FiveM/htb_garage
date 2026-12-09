@@ -27,9 +27,35 @@ local contract = {
 			"getJob", -- getJob(playerId) -> { name = string, grade = any }?
 			"getBalance", -- getBalance(playerId, account: "cash" | "bank" | ...) -> number
 			"removeMoney", -- removeMoney(playerId, account, amount) -> boolean
+			-- Optional: ownsIdentifier(playerId, identifier) -> boolean: is it one of this person's
+			-- characters? Without it "char2:abc" and "license:abc" count as the same person.
 		},
 	},
-	-- One entry per query the server runs: { query = "SQL..." }
+	-- Where vehicles and impounds are kept: every read and write the server makes. "identifier"
+	-- is what Framework.getIdentifier answers. Rows use the database's column names (Bridge/queries):
+	--   vehicle = { owner, vehicle (properties as JSON text, with model), stored (boolean), pound (0 or 1), vehiclename,
+	--     plate, type }; impound = { owner, priceToRelease, impoundName, allowPersonalUnimpound,
+	--     releaseDateTime ("YYYY-MM-DD HH:MM:SS", server time) }
+	data = {
+		server = {
+			"getGarageVehicles", -- (identifier, type) -> { { model, body, engine, fuel, stored, pound, vehiclename, plate } }
+			"getOwnedVehicle", -- (identifier, plate) -> vehicle or nil
+			"getVehicleByPlate", -- (plate) -> vehicle (any owner) or nil
+			"setStored", -- (identifier, plate, stored: boolean)
+			"saveAndStore", -- (plate, propertiesJson): saves the properties and marks it stored
+			"setName", -- (identifier, plate, name?) -> boolean: renamed (only the owner's)
+			"transfer", -- (fromIdentifier, toIdentifier, plate) -> boolean: sold (only the owner's)
+			"getActiveImpound", -- (plate) -> impound or nil
+			"impound", -- ({ plate, impoundName, reason, releaseAt (epoch seconds), allowPersonalUnimpound, price, impoundedBy })
+			"releaseImpound", -- (plate): the impound ends, the vehicle is out (not stored)
+			"getImpoundedVehicles", -- (identifier, impoundName) -> { { type, plate, displayName, model, priceToRelease,
+			--   impoundId, impoundVehicleId, releaseDateTime, allowPersonalUnimpound, canRetrieveHere (1 or 0) } }
+			"getActiveImpounds", -- () -> { { type, plate, displayName, model, owner, ownerName, priceToRelease,
+			--   impoundId, reasonForImpound, releaseDateTime, allowPersonalUnimpound } }
+		},
+	},
+	-- The SQL for the "data" adapters on a MySQL database (Bridge/data/sql.lua), one entry per
+	-- query: { query = "SQL..." }
 	queries = {
 		server = {
 			"SqlGetAllVehicles",

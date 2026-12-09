@@ -42,6 +42,7 @@
 
 ### Added
 
+- A `data` adapter kind: every database read and write goes through it. The SQL adapters (`esx`, `qbcore`) run the same queries as before; `Config.Data` picks another, for a server that doesn't keep its data in MySQL. A framework adapter can answer `ownsIdentifier(playerId, identifier)` when its identifiers aren't built from the license.
 - Every command has a description in the chat's suggestions; the admin commands are only offered to players allowed to run them.
 - Tests: Lua specs (`tests/`, run on a fake FiveM that loads the real files) and UI tests (`htb_garage-ui`: `yarn test:unit`, `yarn test:e2e`). See _Tests_ below.
 
@@ -214,9 +215,12 @@ Anything that differs from server to server is an _adapter_: a plain Lua table o
 | Kind        | Side              | Adapters                                  | Config                     |
 | ----------- | ----------------- | ----------------------------------------- | -------------------------- |
 | `framework` | client and server | `esx`, `qbcore`                           | `Config.RolePlayFramework` |
+| `data`      | server            | `esx`, `qbcore` (SQL through oxmysql)     | `Config.Data` (nil: the framework's) |
 | `queries`   | server            | `esx`, `qbcore` (follows the framework)   |                            |
 | `notify`    | client            | `esx`, `qbcore`, `ox_lib`, `gta`          | `Config.Notify`            |
 | `keys`      | server            | `vehicles_keys`, `qb-vehiclekeys`, `none` | `Config.VehicleKeys`       |
+
+Every read and write of the garage's data goes through the `data` adapter (`Data.getGarageVehicles(identifier, type)`, `Data.setStored(...)`, `Data.impound({...})`, ...; the full list and the rows they answer are in `Bridge/registry.lua`). The SQL one runs the framework's `queries` through oxmysql; a server that keeps its data elsewhere (in memory, behind a message queue) registers its own and sets `Config.Data`, and the SQL never runs.
 
 The rest of the resource calls them directly, e.g. `Framework.getIdentifier(playerId)`, `Notify.send(message)` or `Keys.give(playerId, plate, "permanent")`. Rules that are the same for every framework, such as charging cash before bank, are written once in the resource and use the adapter's small building blocks (`getBalance`, `removeMoney`).
 

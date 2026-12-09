@@ -144,13 +144,15 @@ end
 
 function F.world(opts)
 	opts = opts or {}
-	local w = World.new({ config = opts.config, resources = opts.resources })
+	local w = World.new({ config = opts.config, resources = opts.resources, exports = opts.exports })
 	w.modelNames = { [World.joaat("adder")] = "ADDER", [World.joaat("zentorno")] = "ZENTORNO", [World.joaat("dinghy")] = "DINGHY" }
 	w.labels = { ADDER = "Adder", ZENTORNO = "Zentorno", DINGHY = "Dinghy" }
 	w.modelKinds = { [World.joaat("dinghy")] = "boat" }
 	-- Both sides load htb_callbacks first, as the manifests' shared_scripts do
 	w.clientFiles = opts.clientFiles or { "@htb_callbacks/import.lua" }
-	w:startServer({ files = opts.serverFiles or { "@htb_callbacks/import.lua" } })
+	-- adapter files beside the tests' own (another framework's or store's), picked by opts.config
+	w.clientAdapters = opts.clientAdapters
+	w:startServer({ files = opts.serverFiles or { "@htb_callbacks/import.lua" }, adapters = opts.serverAdapters })
 	return w
 end
 

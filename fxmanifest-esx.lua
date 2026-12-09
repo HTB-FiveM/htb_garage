@@ -40,6 +40,7 @@ server_scripts({
 	"Bridge/registry.lua",
 	"Bridge/framework/server/*.lua",
 	"Bridge/queries/*.lua",
+	"Bridge/data/*.lua",
 	"Bridge/keys/*.lua",
 	"Bridge/init_server.lua",
 	"Server/main.lua",
