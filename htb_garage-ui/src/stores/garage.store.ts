@@ -1,14 +1,17 @@
 import type { Player } from '@/types/garageTypes';
 import { defineStore } from 'pinia';
 import type { Vehicle, GarageStore } from '@/types/garageTypes';
-import type {
-  EnableGarageData,
-  InitVehicleStatsData,
-  SetNearbyPlayersListData,
-  SetVehiclesData,
-  TransferCompleteData,
-} from '@/types/nuiMessageTypes';
+import type { EnableGarageData, InitVehicleStatsData, SetVehiclesData } from '@/types/nuiMessageTypes';
 import { useAppStore } from '@/stores/app.store';
+
+// What a NUI callback answered (the JSON its cb(...) was given), or null when it couldn't be read
+async function answer<T>(response: Response): Promise<T | null> {
+  try {
+    return (await response.json()) as T;
+  } catch {
+    return null;
+  }
+}
 
 export const useGarageStore = defineStore('garage', {
   state: () =>
@@ -55,16 +58,10 @@ export const useGarageStore = defineStore('garage', {
     setVehicles(messageData: SetVehiclesData) {
       this.vehicles = JSON.parse(messageData.vehicles);
     },
-    setNearbyPlayersList(messageData: SetNearbyPlayersListData) {
-      this.nearbyPlayers = JSON.parse(messageData.nearbyPlayers);
-      this.nearbyPlayersLoaded = true;
-    },
-    transferComplete(messageData: TransferCompleteData) {
-      if (messageData.plate) {
-        const index = this.vehicles.findIndex((vehicle) => vehicle.plate === messageData.plate);
-        if (index !== -1) {
-          this.vehicles.splice(index, 1);
-        }
+    removeVehicle(plate: string) {
+      const index = this.vehicles.findIndex((vehicle) => vehicle.plate === plate);
+      if (index !== -1) {
+        this.vehicles.splice(index, 1);
       }
     },
 
@@ -95,7 +92,12 @@ export const useGarageStore = defineStore('garage', {
         body: JSON.stringify({ plate: vehicle.plate, newName: nickName }),
       };
 
-      await fetch('https://htb_garage/setVehicleName', requestOptions);
+      const result = await answer<{ saved?: boolean }>(
+        await fetch('https://htb_garage/setVehicleName', requestOptions),
+      );
+      if (result?.saved !== true) {
+        return; // not the player's vehicle any more (sold meanwhile), or refused
+      }
 
       // Update the vehicle name
       this.vehicles = this.vehicles.map((veh: Vehicle) =>
@@ -112,7 +114,13 @@ export const useGarageStore = defineStore('garage', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
       };
-      await fetch('https://htb_garage/fetchNearbyPlayers', requestOptions);
+      // The game answers with the players near enough to sell to, nearest first
+      const result = await answer<{ players?: unknown }>(
+        await fetch('https://htb_garage/fetchNearbyPlayers', requestOptions),
+      );
+      // An empty Lua table can arrive as {} rather than []
+      this.nearbyPlayers = Array.isArray(result?.players) ? (result.players as Player[]) : [];
+      this.nearbyPlayersLoaded = true;
     },
     clearNearbyPlayers() {
       this.nearbyPlayers = [];
@@ -127,7 +135,12 @@ export const useGarageStore = defineStore('garage', {
           newOwner: newOwner,
         }),
       };
-      await fetch('https://htb_garage/transferOwnership', requestOptions);
+      const result = await answer<{ sold?: boolean }>(
+        await fetch('https://htb_garage/transferOwnership', requestOptions),
+      );
+      if (result?.sold === true) {
+        this.removeVehicle(vehicle.plate);
+      }
     },
   },
 });

@@ -1,11 +1,12 @@
 -------------------------------------------------------------------------------------------
--- Server side guards for every network event this resource exposes.
+-- Server side guards for every request this resource takes from clients.
 --
 -- Clients can never be trusted: cheat menus run inside the resource's own client Lua
 -- and can call TriggerServerEvent with any arguments. A shared secret sent by the client
--- doesn't help, because anything the client knows a cheater can read. So every event is:
---   * registered through Security.RegisterNetEvent, which rejects non-player sources,
---     rate limits each player and type checks the arguments, and
+-- doesn't help, because anything the client knows a cheater can read. So every request is:
+--   * registered through Security.RegisterCallback (a question the client waits on, carried
+--     by htb_callbacks) or Security.RegisterNetEvent (a one-way message), which both reject
+--     non-player sources, rate limit each player and type check the arguments, and
 --   * validated inside its handler against server owned state (database, config, and
 --     the real entities via OneSync).
 --
@@ -63,53 +64,105 @@ local function matchesType(value, spec)
 	return type(value) == expected
 end
 
---- Register a network event that only real players can call.
+--- The checks every client request passes before its handler runs: a real player, not too
+-- often (per player, per request), arguments of the declared types. Returns false to drop it.
+local function admit(playerId, requestName, argSpecs, cooldownMs, args)
+	-- Requests must come from a connected player. Anything else (e.g. source 0 from a
+	-- server TriggerEvent) is refused: server code should use the exports.
+	if not isValidPlayer(playerId) then
+		return false
+	end
+
+	-- Rate limit before anything else so spam (valid or not) is dropped cheaply.
+	-- Legitimate clients never call this fast.
+	local now = GetGameTimer()
+	local calls = lastCallTimes[playerId]
+	if not calls then
+		calls = {}
+		lastCallTimes[playerId] = calls
+	end
+	if calls[requestName] and (now - calls[requestName]) < cooldownMs then
+		return false
+	end
+	calls[requestName] = now
+
+	for i, spec in ipairs(argSpecs) do
+		if not matchesType(args[i], spec) then
+			Security.Flag(playerId, requestName, ("argument %d should be %s but was %s"):format(i, spec, type(args[i])))
+			return false
+		end
+	end
+	return true
+end
+
+local function options(opts)
+	opts = opts or {}
+	return opts.args or {}, opts.cooldownMs or settings.DefaultCooldownMs or 250
+end
+
+--- Register a one-way network event (the client tells the server something and expects no
+-- answer) that only real players can call.
 -- @param eventName string
 -- @param opts table|nil  { args = { "string", "number?" }, cooldownMs = 500 }
 -- @param handler function(playerId, ...)  receives the validated caller as its first argument
 function Security.RegisterNetEvent(eventName, opts, handler)
-	opts = opts or {}
-	local argSpecs = opts.args or {}
-	local cooldownMs = opts.cooldownMs or settings.DefaultCooldownMs or 250
+	local argSpecs, cooldownMs = options(opts)
 
 	RegisterNetEvent(eventName, function(...)
 		-- Capture source straight away: it is reset after the handler yields
 		local playerId = tonumber(source)
-
-		-- Net events must come from a connected player. Anything else (e.g. source 0
-		-- from a server TriggerEvent) is refused: server code should use the exports.
-		if not isValidPlayer(playerId) then
-			return
-		end
-
-		-- Rate limit per player, per event, before anything else so spam (valid or not)
-		-- is dropped cheaply. Legitimate clients never call this fast.
-		local now = GetGameTimer()
-		local calls = lastCallTimes[playerId]
-		if not calls then
-			calls = {}
-			lastCallTimes[playerId] = calls
-		end
-		if calls[eventName] and (now - calls[eventName]) < cooldownMs then
-			return
-		end
-		calls[eventName] = now
-
 		local args = table.pack(...)
-		for i, spec in ipairs(argSpecs) do
-			if not matchesType(args[i], spec) then
-				Security.Flag(
-					playerId,
-					eventName,
-					("argument %d should be %s but was %s"):format(i, spec, type(args[i]))
-				)
-				return
-			end
+		if admit(playerId, eventName, argSpecs, cooldownMs, args) then
+			handler(playerId, table.unpack(args, 1, args.n))
 		end
-
-		handler(playerId, table.unpack(args, 1, args.n))
 	end)
 end
+
+--- Register a callback (htb_callbacks): the client asks and waits for what the handler
+-- returns. A request that fails the checks gets no values back (nil on the client), straight
+-- away, so the client never waits for an answer that isn't coming.
+-- @param name string  the callback name, "htb_garage:<what>"
+-- @param opts table|nil  { args = { "string", "number?" }, cooldownMs = 500 }
+-- @param handler function(playerId, ...) -> the answer
+function Security.RegisterCallback(name, opts, handler)
+	local argSpecs, cooldownMs = options(opts)
+
+	Callbacks.Register(name, function(playerId, ...)
+		local args = table.pack(...)
+		if not admit(playerId, name, argSpecs, cooldownMs, args) then
+			return
+		end
+		return handler(playerId, table.unpack(args, 1, args.n))
+	end)
+end
+
+--- Describe a server command for the chat's suggestions (help text and arguments), for every
+-- player who may run it: the standard chat resource shows these as the player types.
+-- @param name string  without the slash
+-- @param help string
+-- @param params table|nil  { { name = "hour", help = "0-23" }, ... }
+local described = {}
+
+local function suggestTo(playerId, entry)
+	if not entry.restricted or IsPlayerAceAllowed(playerId, "command." .. entry.name) then
+		TriggerClientEvent("chat:addSuggestion", playerId, "/" .. entry.name, entry.help, entry.params)
+	end
+end
+
+function Security.DescribeCommand(name, help, params, restricted)
+	local entry = { name = name, help = help, params = params or {}, restricted = restricted == true }
+	described[#described + 1] = entry
+	for _, id in ipairs(GetPlayers()) do
+		suggestTo(tonumber(id), entry)
+	end
+end
+
+AddEventHandler("playerJoining", function()
+	local playerId = tonumber(source)
+	for _, entry in ipairs(described) do
+		suggestTo(playerId, entry)
+	end
+end)
 
 AddEventHandler("playerDropped", function()
 	lastCallTimes[tonumber(source)] = nil
@@ -259,16 +312,18 @@ end
 -------------------------------------------------------------------------------------------
 local locks = {}
 
---- Run fn while holding a lock for key. Returns false if the key is already locked.
+--- Run fn while holding a lock for key, and return what fn returns. Returns nothing when the
+-- key is already locked (another request is acting on the same vehicle) or fn fails.
 function Security.WithLock(key, fn)
 	if locks[key] then
-		return false
+		return
 	end
 	locks[key] = true
-	local ok, err = pcall(fn)
+	local results = table.pack(pcall(fn))
 	locks[key] = nil
-	if not ok then
-		print(("^1[htb_garage] Error while handling %s: %s^0"):format(tostring(key), tostring(err)))
+	if not results[1] then
+		print(("^1[htb_garage] Error while handling %s: %s^0"):format(tostring(key), tostring(results[2])))
+		return
 	end
-	return true
+	return table.unpack(results, 2, results.n)
 end

@@ -2,7 +2,6 @@ import type { ImpoundStore, ImpoundStoreVehicle, ImpoundVehicle } from '@/types/
 import { defineStore } from 'pinia';
 import type {
   EnableImpoundData,
-  ImpoundReleaseCompleteData,
   SetupImpoundReleaseVehicleData,
   SetupImpoundRetrieveVehicleData,
   SetupImpoundStoreVehicleData,
@@ -99,9 +98,9 @@ export const useImpoundStore = defineStore("impound", {
       this.mode = "release";
       this.releaseVehicles = [...messageData.vehicles];
     },
-    impoundReleaseComplete(messageData: ImpoundReleaseCompleteData) {
+    releaseComplete(plate: string) {
       // Drop the released vehicle from the list; nothing left to release closes the form
-      this.releaseVehicles = this.releaseVehicles.filter((veh) => veh.plate !== messageData.plate);
+      this.releaseVehicles = this.releaseVehicles.filter((veh) => veh.plate !== plate);
       if (this.releaseVehicles.length === 0) {
         fetch("https://htb_garage/close");
       }
@@ -135,7 +134,17 @@ export const useImpoundStore = defineStore("impound", {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ plate: vehicle.plate, model: vehicle.model }),
       };
-      await fetch("https://htb_garage/impoundRelease", requestOptions);
+      // The game answers once the server has parked the vehicle (or refused, and said why)
+      const response = await fetch("https://htb_garage/impoundRelease", requestOptions);
+      let result: { released?: boolean } | null = null;
+      try {
+        result = await response.json();
+      } catch {
+        result = null;
+      }
+      if (result?.released === true) {
+        this.releaseComplete(vehicle.plate);
+      }
     },
 
     async returnToOwner(vehicle: ImpoundVehicle) {

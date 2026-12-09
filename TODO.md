@@ -4,16 +4,17 @@ Outstanding items from the security review of the 2.1.0 changes.
 
 ## Bugs
 
-- [ ] **NUI callbacks that never reply.** `impoundRetrieve` (when no spawn point is free) and `returnToOwner` (when the client-side check fails) in `Client/impound.lua` return without calling `cb`, so the UI's `fetch` never completes. Call `cb("ok")` (or an error response) on every path.
 - [ ] **Old impound rows with no release time.** `FetchImpoundedPlayerVehicles` passes `releaseDateTime` to `ParseDateTime`, which errors on `NULL`. The server always sets it now, but rows created by older versions could break the impound list. Treat a missing value as already expired.
+- [ ] **Take out: the "someone is driving it" check never matches.** `IsPlayerDrivingVehicle` (`Client/main.lua`) compares the UI's plate with `GetVehicleNumberPlateText`, which is padded to 8 characters. Harmless (the server refuses a vehicle that's out), but the player gets the server's message instead of the client's.
+- [ ] **Add-on models show "NULL".** `VehicleItem.vue` falls back to the spawn name when `modelName` is `'null'`, but `GetLabelText` answers `"NULL"`.
+- [ ] **Hangars when they're turned off.** The server lists and spawns `plane` garages even when `Config.HangarsEnabled` is false (only the client hides them).
 - [ ] **QBCore: spawning newly bought vehicles.** Spawning reads the model from the `mods` JSON (`json_value(mods, '$.model')` and `vehicleProps.model`), but qb-vehicleshop saves `mods` as `{}` and stores the model in the `vehicle` / `hash` columns. Fall back to `hash` when `mods` has no model. (Pre-existing; affects QBCore only.)
 
 ## Features
 
-- [ ] **Staff view for returning vehicles to their owners.** The impound retrieve list only shows the player's own vehicles, so the "Return to owner" button is hidden (`allowReturn = false` in `Server/main.lua`). The server event `htb_garage:server:ReturnVehicleToOwner` is already secured (impound job, at the lot, not their own vehicle). Still needed:
-    - a server event/list of all impounded vehicles at a lot for impound staff
+- [ ] **Staff view for returning vehicles to their owners.** The impound retrieve list only shows the player's own vehicles, so the "Return to owner" button is hidden (`allowReturn = false` in `Server/main.lua`). The callback `htb_garage:returnToOwner` is already secured (impound job, at the lot, not their own vehicle). Still needed:
+    - a callback listing all impounded vehicles at a lot for impound staff
     - set `allowReturn` for staff in that list
-    - remove the `userIsImpoundManager` check in the `returnToOwner` NUI callback (the UI never sends it; the server is the authority)
 - [ ] **Enforce impound hold time and "allow personal unimpound" server side.** Currently only the UI hides the retrieve button until the hold time has passed. Deliberately left open for now so owners can always retrieve by paying the fee.
 
 ## Hardening
@@ -21,6 +22,13 @@ Outstanding items from the security review of the 2.1.0 changes.
 - [ ] **Only send players their own tracked vehicles.** `htb_garage:UpdateLocalVehicleInstances` broadcasts the network ids of every tracked vehicle to every client, which lets anyone locate other players' vehicles. Each client only needs its own vehicles (for duplicate checks and GPS waypoints).
 - [ ] **Vehicle mods are trusted from the client.** The server can't read most vehicle mods, so the properties saved on store come from the client. Plate, model and ownership are verified; mods and colours can't be.
 - [ ] **Garage spawn bay is chosen by the client.** Impound spawn points are validated against the config, but garage spawn positions are calculated client side.
+
+## UI
+
+- [ ] **Impound form at 1080p:** the Send to impound and Cancel buttons start below the bottom of the panel and need a scroll (pinned by an e2e test).
+- [ ] **Release price field:** clicking into it swaps the formatted price for the raw number, so typing appends to the old price; select all first. Selecting the text on focus would fix it.
+- [ ] **Disabled buttons look enabled** (e.g. Transfer before a buyer is chosen).
+- [ ] **The garage search** throws on a vehicle whose `displayName` is `null` (the Lua never sends one: nil is dropped), and the impound search's `filteredVehicles` handles it; make them the same.
 
 ## Clean up
 

@@ -24,7 +24,26 @@
 
 # Changelog
 
-##
+## [Unreleased]
+
+### Changed
+
+- **Breaking:** needs [htb_callbacks](https://github.com/HTB-FiveM/htb_callbacks) (MIT, by Harry The Bastard, no framework needed). Ensure it before htb_garage. Every question the client asks the server (open a garage, take out, store, sell, the nearby buyers, impound, the impound lot, /ImpoundRelease, ...) is now one callback that waits for its answer, instead of a request event and a separate reply event. The server's checks are unchanged; a refused request is answered straight away with nothing.
+- The UI's requests are answered with what happened (sold, released, the nearby players), so the UI no longer waits for follow-up messages.
+- The buyer of a vehicle is told with `htb_garage:VehiclePurchased` (was `htb_garage:TransferOwnershipResult`).
+- `/settime` is console only (restricted).
+
+### Fixed
+
+- Paying to collect from the impound when every parking spot was taken, and "Return to owner", left the UI waiting for an answer that never came.
+- "Return to owner" was refused on the client before the server could decide (the UI never sent the flag the client checked).
+- "No players near you to transfer ownership" never showed when nobody was near, and could show beside the list of buyers.
+- A request sent by a cheat menu can no longer open the real menus: answers only reach the code that asked.
+
+### Added
+
+- Every command has a description in the chat's suggestions; the admin commands are only offered to players allowed to run them.
+- Tests: Lua specs (`tests/`, run on a fake FiveM that loads the real files) and UI tests (`htb_garage-ui`: `yarn test:unit`, `yarn test:e2e`). See _Tests_ below.
 
 ## [2.3.2] – 2026-11-27
 
@@ -218,7 +237,8 @@ RegisterAdapter("notify", "okokNotify", {
 
 - Install oxmysql https://github.com/overextended/oxmysql if you don't already have it and add the ensure statement to your server.cfg. mysql-async is no longer supported.
 - Install VehicleDeformation https://github.com/Kiminaze/VehicleDeformation if you don't already have it and add the ensure statement to you server.cfg
-- Install htb_garage and add the ensure statement after oxmysql in the server.cfg
+- Install htb_callbacks https://github.com/HTB-FiveM/htb_callbacks and add its ensure statement before htb_garage. htb_garage asks the server through it.
+- Install htb_garage and add the ensure statement after oxmysql and htb_callbacks in the server.cfg
 - Run **one** SQL script, picked from the table below. Each script builds the complete, current database schema (impound table included), so you never need to run more than one. Back up your database first.
 
   | Your server                                                                                                                  | ESX                         | QBCore                                  |
@@ -256,7 +276,7 @@ RegisterAdapter("notify", "okokNotify", {
 
 Never trust the client: cheat menus can run code inside this resource's client scripts and send any event with any values, so a secret key sent by the client can't stop them. Instead every request is checked on the server:
 
-- Network events are registered through `Security.RegisterNetEvent` (`Server/security.lua`), which only accepts connected players, rate limits each player per event and type checks the arguments.
+- Every question a client asks is an htb_callbacks callback registered through `Security.RegisterCallback`, and the few one-way messages (the client reporting a spawn) are net events registered through `Security.RegisterNetEvent` (both in `Server/security.lua`). Both only accept connected players, rate limit each player per request and type check the arguments; a refused callback is answered at once with nothing.
 - Each handler validates against the database, the config and the real game entities: vehicle ownership, prices, impound lots, the vehicle's plate and model, and that the player is actually standing at the garage, impound or vehicle.
 - Limits and distances can be tuned in `Config.Security`.
 
@@ -276,7 +296,13 @@ Other server resources should use the exports rather than network events. Client
 - `exports.htb_garage:StopTrackingVehicle(plate)`
 - `exports.htb_garage:GiveVehicleKeys(playerId, plate, lifetime)` where lifetime is `permanent` or `temporary`
 
-The admin commands `garageToggleDebug` and `dumpVehicleInstances` are restricted. Grant them with `add_ace group.admin command.garageToggleDebug allow`.
+The admin commands `garageToggleDebug` and `dumpVehicleInstances` are restricted. Grant them with `add_ace group.admin command.garageToggleDebug allow`. `settime` is for the server console.
+
+**Tests**
+
+- Lua (server and client, on a fake FiveM that loads the real files with test adapters for the framework): from the HTB Arena repository, `node tools/lua-tests/run.mjs "HTB-Roleplay/resources/[htb]/htb_garage"`. The specs say what a player does and what should happen; how a request travels is in one place, `tests/lib/fixtures.lua` (`F.REQUESTS`, `F.ask`).
+- UI, in `htb_garage-ui`: `yarn test:unit` (Vitest: stores, screens, the app shell) and `yarn test:e2e` (Playwright in your installed Chrome: the built screens with the game's messages posted in and its answers faked; screenshots in `test-results/screens/`).
+- `docs/USE-CASES.md` lists every flow, its requests and answers, and the known bugs.
 
 **Note regarding ESX-Legacy**
 

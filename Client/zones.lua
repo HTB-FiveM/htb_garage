@@ -198,6 +198,7 @@ RegisterCommand("garagezones", function()
 	trace = not trace
 	print("[htb_garage zones] trace " .. (trace and "on" or "off"))
 end, false)
+TriggerEvent("chat:addSuggestion", "/garagezones", "htb_garage: trace the garage points in the F8 console (on/off)")
 Zones.Log = log
 
 local function keyPressed()

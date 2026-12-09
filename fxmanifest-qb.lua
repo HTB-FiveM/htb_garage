@@ -20,6 +20,8 @@ files({
 })
 
 shared_scripts({
+	-- Callbacks: the client asks the server and waits for the answer (htb_callbacks)
+	"@htb_callbacks/import.lua",
 	"@qb-core/shared/locale.lua",
 
 	"locales/locale.lua",
@@ -57,3 +59,4 @@ client_scripts({
 })
 
 dependency("qb-core")
+dependency("htb_callbacks")

@@ -185,5 +185,7 @@ RegisterCommand("coords_htb", function()
 	})
 end, false)
 
+TriggerEvent("chat:addSuggestion", "/coords_htb", "Print your position and heading (for configuring points)")
+
 -- Optional: bind to a key (e.g. F5)
 RegisterKeyMapping("coords_htb", "Dump current coords & heading", "keyboard", "F5")

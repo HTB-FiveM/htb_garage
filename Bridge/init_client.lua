@@ -4,8 +4,14 @@ local frameworkName
 Framework, frameworkName = LoadAdapter("framework", Config.RolePlayFramework or "auto")
 
 -- Once the player's character has loaded, ask the server for the vehicles it is tracking
+-- (later changes arrive with the UpdateLocalVehicleInstances broadcast)
 Framework.onPlayerLoaded(function()
-	TriggerServerEvent("htb_garage:playerLoaded")
+	Citizen.CreateThread(function()
+		local tracked = Callbacks.Await("htb_garage:getTrackedVehicles")
+		if type(tracked) == "table" then
+			SetTrackedVehicles(tracked)
+		end
+	end)
 end)
 
 -- "framework" means the notifications built into the framework, or the game's own

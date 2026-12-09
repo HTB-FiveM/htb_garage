@@ -29,14 +29,11 @@ const handlers: MessageHandlers = {
   enableGarage: (msg) => garageStore.initStore(msg),
   initVehicleStats: (msg) => garageStore.initVehicleStats(msg),
   setVehicles: (msg) => garageStore.setVehicles(msg),
-  setNearbyPlayersList: (msg) => garageStore.setNearbyPlayersList(msg),
-  transferComplete: (msg) => garageStore.transferComplete(msg),
 
   enableImpound: (msg) => impoundStore.initStore(msg),
   setupImpoundStoreVehicle: (msg) => impoundStore.setupImpoundStoreVehicle(msg),
   setupImpoundRetrieveVehicle: (msg) => impoundStore.setImpoundRetrieveVehicle(msg),
   setupImpoundReleaseVehicle: (msg) => impoundStore.setupImpoundReleaseVehicle(msg),
-  impoundReleaseComplete: (msg) => impoundStore.impoundReleaseComplete(msg),
 };
 
 function onNuiMessage(e: MessageEvent) {

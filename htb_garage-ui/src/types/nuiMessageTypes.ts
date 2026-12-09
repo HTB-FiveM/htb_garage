@@ -24,16 +24,6 @@ export interface InitVehicleStatsData {
   showBody: boolean;
 }
 
-export interface SetNearbyPlayersListData {
-  type: "setNearbyPlayersList";
-  nearbyPlayers: string; // Assuming this is a JSON string that needs parsing
-}
-
-export interface TransferCompleteData {
-  type: "transferComplete";
-  plate: string; // Assuming this is a JSON string that needs parsing
-}
-
 export interface EnableImpoundData {
   type: "enableImpound";
   route: string;
@@ -58,24 +48,16 @@ export interface SetupImpoundReleaseVehicleData {
   vehicles: ImpoundVehicle[];
 }
 
-export interface ImpoundReleaseCompleteData {
-  type: "impoundReleaseComplete";
-  plate: string;
-}
-
 // Union type for all message types
 export type NuiMessageData =
   | ToggleVisibilityData
   | EnableGarageData
   | InitVehicleStatsData
   | SetVehiclesData
-  | SetNearbyPlayersListData
-  | TransferCompleteData
   | EnableImpoundData
   | SetupImpoundStoreVehicleData
   | SetupImpoundRetrieveVehicleData
-  | SetupImpoundReleaseVehicleData
-  | ImpoundReleaseCompleteData;
+  | SetupImpoundReleaseVehicleData;
 
 export type MessageHandlers = {
   toggleVisibility: (msg: ToggleVisibilityData) => void;
@@ -83,12 +65,9 @@ export type MessageHandlers = {
   enableGarage: (msg: EnableGarageData) => void;
   initVehicleStats: (msg: InitVehicleStatsData) => void;
   setVehicles: (msg: SetVehiclesData) => void;
-  setNearbyPlayersList: (msg: SetNearbyPlayersListData) => void;
-  transferComplete: (msg: TransferCompleteData) => void;
 
   enableImpound: (msg: EnableImpoundData) => void;
   setupImpoundStoreVehicle: (msg: SetupImpoundStoreVehicleData) => void;
   setupImpoundRetrieveVehicle: (msg: SetupImpoundRetrieveVehicleData) => void;
   setupImpoundReleaseVehicle: (msg: SetupImpoundReleaseVehicleData) => void;
-  impoundReleaseComplete: (msg: ImpoundReleaseCompleteData) => void;
 };

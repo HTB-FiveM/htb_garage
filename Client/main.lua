@@ -22,10 +22,15 @@ function ToggleGUI(explicit_status, type, route)
 	SendNUIMessage(messageData)
 end
 
+-- The owned vehicles out in the world: [plate] = { networkId }
+function SetTrackedVehicles(vehicles)
+	vehicleInstances = vehicles
+end
+
+-- The server broadcasts the whole list whenever it changes
 RegisterNetEvent("htb_garage:UpdateLocalVehicleInstances")
 AddEventHandler("htb_garage:UpdateLocalVehicleInstances", function(vehicles)
-	vehicleInstances = vehicles
-	--print(json.encode(vehicleInstances))
+	SetTrackedVehicles(vehicles)
 end)
 
 RegisterNetEvent("htb_garage:HandleWarpToDock")
@@ -45,7 +50,18 @@ AddEventHandler("htb_garage:HandleWarpToDock", function(pos)
 	SetEntityHeading(ped, --[[ Entity ]] (pos.w or pos.h or 0.0) --[[ number: vector4 heading, or h in older configs ]])
 end)
 
--- garageName is the config key of the garage; the server looks up the zone itself
+-- The server has saved the vehicle. It removes the vehicle itself (and moves boat
+-- passengers onto the dock) once the driver has climbed out.
+local function vehicleStored(vehicle, vehicleType)
+	if vehicleType ~= "boat" and Config.AnimateExitOnStore and DoesEntityExist(vehicle) then
+		TaskLeaveVehicle(PlayerPedId(), vehicle, 0)
+	end
+
+	Notify.send(_U("vehicle_in_garage"))
+end
+
+-- garageName is the config key of the garage; the server looks up the zone itself.
+-- Waits for the server's answer, so call it from a thread.
 function StoreVehicle(vehicleType, garageName)
 	local playerPed = PlayerPedId()
 	if IsPedInAnyVehicle(playerPed, false) then
@@ -75,13 +91,11 @@ function StoreVehicle(vehicleType, garageName)
 				local networkId = NetworkGetNetworkIdFromEntity(vehicle)
 				local vehicleProps = GetVehicleProperties(vehicle)
 				if vehicleProps ~= nil then
-					TriggerServerEvent(
-						"htb_garage:SaveAndStoreVehicle",
-						vehicleProps,
-						networkId,
-						vehicleType,
-						garageName
-					)
+					-- nil: refused (the server says why)
+					local stored = Callbacks.Await("htb_garage:store", vehicleProps, networkId, vehicleType, garageName)
+					if stored then
+						vehicleStored(vehicle, vehicleType)
+					end
 				else
 					Notify.send(_U("vehicle_error"))
 				end
@@ -113,11 +127,16 @@ local ownership = {}
 local OWNERSHIP_TTL_MS = 30000
 local OWNERSHIP_TIMEOUT_MS = 5000
 
-RegisterNetEvent("htb_garage:VehicleOwnershipResult")
-AddEventHandler("htb_garage:VehicleOwnershipResult", function(plate, owned, vehicleType)
-	ownership[plate] = { owned = owned == true, type = vehicleType, at = GetGameTimer() }
-	Zones.Log("ownership of", plate, owned, vehicleType)
-end)
+-- Asks without waiting (the zones check every frame): the answer fills the cache
+local function askOwnership(plate)
+	Callbacks.Trigger("htb_garage:checkOwnership", function(ok, owned, vehicleType)
+		if not ok then
+			return -- no answer: asked again once the request times out
+		end
+		ownership[plate] = { owned = owned == true, type = vehicleType, at = GetGameTimer() }
+		Zones.Log("ownership of", plate, owned, vehicleType)
+	end, plate)
+end
 
 -- Forget what we knew when ownership may have changed (e.g. after a transfer)
 function ForgetVehicleOwnership()
@@ -138,7 +157,7 @@ local function inOwnVehicle(vehicleType)
 		or (not known.pending and now - known.at > OWNERSHIP_TTL_MS)
 	if stale then
 		ownership[plate] = { pending = true, at = now, owned = known and known.owned, type = known and known.type }
-		TriggerServerEvent("htb_garage:CheckVehicleOwnership", plate)
+		askOwnership(plate)
 		known = ownership[plate]
 	end
 
@@ -162,7 +181,9 @@ function DrawImpoundMarkers(impounds, markerType)
 			prompt = zone.HelpPrompt,
 			onPress = function()
 				if not IsPedInAnyVehicle(PlayerPedId(), true) then
-					FetchImpoundedPlayerVehicles(impoundName)
+					Citizen.CreateThread(function()
+						FetchImpoundedPlayerVehicles(impoundName)
+					end)
 				end
 			end,
 		})
@@ -200,12 +221,17 @@ function DrawMarkers(garages, markerType, vehicleType)
 						return inOwnVehicle(vehicleType)
 					end or nil,
 					onPress = function()
+						-- Both ask the server and wait for its answer: not on the zones' loop
 						if not IsPedInAnyVehicle(PlayerPedId(), true) then
 							if zoneName == "GarageMenuLocation" then
-								TriggerServerEvent("htb_garage:GetPlayerVehicles", vehicleType, k)
+								Citizen.CreateThread(function()
+									OpenGarage(vehicleType, k)
+								end)
 							end
 						elseif zoneName == "DeletePoint" then
-							StoreVehicle(vehicleType, k)
+							Citizen.CreateThread(function()
+								StoreVehicle(vehicleType, k)
+							end)
 						end
 					end,
 				})
@@ -364,27 +390,37 @@ RegisterNUICallback("close", function(data, cb)
 	cb("ok")
 end)
 
+-- Ask the server for the vehicle and spawn what it hands out. Answers whether it was handed out.
+local function takeOut(vehicle, payForRetrieve)
+	ToggleGUI(false)
+	local row = Callbacks.Await("htb_garage:takeOut", vehicle.plate, vehicle.garage, payForRetrieve)
+	if not row then
+		return false -- refused: the server has said why
+	end
+	SpawnFromGarage(row, vehicle.garage)
+	return true
+end
+
 RegisterNUICallback("takeOut", function(data, cb)
 	local vehicle = data.vehicle
 	local payForRetrieve = data.payForRetrieve
 
 	-- These checks are for player feedback only; the server re-checks the
 	-- stored/impound state and charges any retrieval fee itself.
+	local ok = false
 	if payForRetrieve then
-		TriggerServerEvent("htb_garage:GetVehicleForSpawn", vehicle.plate, vehicle.garage, true)
-		ToggleGUI(false)
+		ok = takeOut(vehicle, true)
 	elseif DoesVehicleExist(vehicle.plate) or IsPlayerDrivingVehicle(vehicle.plate) then
 		Notify.send(_U("cannot_take_out"))
 	elseif vehicle.pound == 1 or vehicle.pound == true then
 		Notify.send(_U("vehicle_in_pound"))
 	elseif vehicle.stored == 1 or vehicle.stored == true then -- TINYINT(1) columns arrive as booleans
-		TriggerServerEvent("htb_garage:GetVehicleForSpawn", vehicle.plate, vehicle.garage, false)
-		ToggleGUI(false)
+		ok = takeOut(vehicle, false)
 	else
 		Notify.send(_U("vehicle_already_out"))
 	end
 
-	cb("ok")
+	cb({ ok = ok })
 end)
 
 RegisterNUICallback("setGpsMarker", function(data, cb)
@@ -406,21 +442,27 @@ RegisterNUICallback("setGpsMarker", function(data, cb)
 end)
 
 RegisterNUICallback("setVehicleName", function(data, cb)
-	TriggerServerEvent("htb_garage:SetVehicleName", data.plate, data.newName)
+	local saved = Callbacks.Await("htb_garage:setVehicleName", data.plate, data.newName)
 
-	cb("ok")
+	cb({ saved = saved == true })
 end)
 
 RegisterNUICallback("transferOwnership", function(data, cb)
-	TriggerServerEvent("htb_garage:transferOwnership", data.plate, data.newOwner)
+	local sold, message = Callbacks.Await("htb_garage:transfer", data.plate, data.newOwner)
+	if type(message) == "string" then
+		Notify.send(message)
+	end
+	-- Whatever happened, what we knew about who owns what may be out of date
+	ForgetVehicleOwnership()
 
-	cb("ok")
+	cb({ sold = sold == true })
 end)
 
+-- Answers the players near enough to sell to, nearest first
 RegisterNUICallback("fetchNearbyPlayers", function(data, cb)
-	TriggerServerEvent("htb_garage:fetchNearbyPlayers")
+	local players = Callbacks.Await("htb_garage:getNearbyPlayers")
 
-	cb("ok")
+	cb({ players = type(players) == "table" and players or {} })
 end)
 
 --------------------------
@@ -430,8 +472,12 @@ end)
 RegisterNetEvent("htb_garage:DeleteVehicleAfterImpound")
 AddEventHandler("htb_garage:DeleteVehicleAfterImpound", function(vehiclePlate) end)
 
-RegisterNetEvent("htb_garage:GetPlayerVehiclesResults")
-AddEventHandler("htb_garage:GetPlayerVehiclesResults", function(vehicles, garageName)
+-- Open a garage's menu with the player's vehicles of its type. Call it from a thread.
+function OpenGarage(vehicleType, garageName)
+	local vehicles = Callbacks.Await("htb_garage:getGarageVehicles", vehicleType, garageName)
+	if type(vehicles) ~= "table" then
+		return -- refused (or no answer)
+	end
 	Zones.Log("server sent", #vehicles, "vehicles for", garageName)
 	local data = {}
 
@@ -471,7 +517,7 @@ AddEventHandler("htb_garage:GetPlayerVehiclesResults", function(vehicles, garage
 	})
 
 	ToggleGUI(true, "enableGarage", "/vehicleMenu")
-end)
+end
 
 -- A fixed spot away from the menu (hangars). nil when something is in the way.
 local function fixedSpawnPosition(spawnPoint)
@@ -590,8 +636,8 @@ GarageTypeMapping = {
 	["plane"] = "Hangars",
 }
 
-RegisterNetEvent("htb_garage:ResultsForVehicleSpawn")
-AddEventHandler("htb_garage:ResultsForVehicleSpawn", function(vehicle, garageName)
+-- Spawn a vehicle the server handed out at the garage it was taken from
+function SpawnFromGarage(vehicle, garageName)
 	-- Any copy left out in the world has already been removed by the server
 	local GarageKey = GarageTypeMapping[vehicle.type]
 	local garage = Config[GarageKey][garageName]
@@ -612,41 +658,13 @@ AddEventHandler("htb_garage:ResultsForVehicleSpawn", function(vehicle, garageNam
 		-- May want to call through to server here depending on how things go with OneSync Infinity and vehicle duplication
 		DoTheSpawn(vehicle.vehicle, spawnPoint, Config.TeleportToVehicleOnSpawn)
 	end
-end)
+end
 
-RegisterNetEvent("htb_garage:VehicleSaveAndStored")
--- The server has saved the vehicle. It removes the vehicle itself (and moves boat
--- passengers onto the dock) once the driver has climbed out.
-AddEventHandler("htb_garage:VehicleSaveAndStored", function(networkId, vehicleType)
-	local vehicleEntity = NetworkGetEntityFromNetworkId(networkId)
-
-	if vehicleType ~= "boat" and Config.AnimateExitOnStore and DoesEntityExist(vehicleEntity) then
-		TaskLeaveVehicle(PlayerPedId(), vehicleEntity, 0)
-	end
-
-	Notify.send(_U("vehicle_in_garage"))
-end)
-
-RegisterNetEvent("htb_garage:nearbyPlayersList")
-AddEventHandler("htb_garage:nearbyPlayersList", function(players)
-	SendNUIMessage({
-		type = "setNearbyPlayersList",
-		nearbyPlayers = json.encode(players),
-	})
-end)
-
-RegisterNetEvent("htb_garage:TransferOwnershipResult")
-AddEventHandler("htb_garage:TransferOwnershipResult", function(outcome, amITheSeller, plate, receiverServerId)
-	Notify.send(outcome)
+-- Someone sold this player a vehicle (the seller asked; the buyer is only told)
+RegisterNetEvent("htb_garage:VehiclePurchased")
+AddEventHandler("htb_garage:VehiclePurchased", function(message)
+	Notify.send(message)
 	ForgetVehicleOwnership()
-
-	-- The seller's keys are removed by the server
-	if amITheSeller then
-		SendNUIMessage({
-			type = "transferComplete",
-			plate = plate,
-		})
-	end
 end)
 
 -------------------------------------------

@@ -20,6 +20,8 @@ files({
 })
 
 shared_scripts({
+	-- Callbacks: the client asks the server and waits for the answer (htb_callbacks)
+	"@htb_callbacks/import.lua",
 	"@es_extended/imports.lua",
 	"@es_extended/locale.lua",
 
@@ -58,3 +60,4 @@ client_scripts({
 })
 
 dependency("es_extended")
+dependency("htb_callbacks")

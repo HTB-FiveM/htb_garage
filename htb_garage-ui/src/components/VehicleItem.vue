@@ -65,9 +65,10 @@ const showTransferOwnershipPanel = async () => {
   checkIfPlayersNearby();
 };
 
-//TODO: need to make this work
+// The game has answered with the buyers by now (fetchNearbyPlayers waits for them): say so
+// when there's nobody to sell to
 const checkIfPlayersNearby = () => {
-  if (store.nearbyPlayersReady) {
+  if (store.nearbyPlayersLoaded && store.nearbyPlayers.length === 0) {
     showNoPlayersMessage.value = true; // Show the message
 
     // Set a timeout to hide the message after 3 seconds

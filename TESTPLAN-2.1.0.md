@@ -1,5 +1,10 @@
 # htb_garage 2.1.0 test plan
 
+> Since htb_callbacks (see the changelog), the client's requests are callbacks
+> (`htb_callbacks:req:htb_garage:<name>`), not the `htb_garage:...` events this plan's cheat
+> helper sends. The automated specs in `tests/` cover the same cheats; `tests/lib/fixtures.lua`
+> (`F.REQUESTS`) maps each request to its current name.
+
 Covers the impound feature and the server side security changes. Work through the sections in order: later sections assume the earlier ones pass.
 
 Notation: **A** = vehicle owner, **B** = second player, **P** = player with the `police` job (an impound job in `Config.AllowedImpoundJobs`). Two game clients are needed for transfers, boats and impounds (a second PC, or a friend).

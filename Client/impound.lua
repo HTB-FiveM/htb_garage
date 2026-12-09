@@ -77,40 +77,52 @@ RegisterCommand("impound", function()
 	end
 
 	-- Send the network id so the server can check the real vehicle (plate, distance)
-	TriggerServerEvent("htb_garage:server:SetupForImpoundVehicle", NetworkGetNetworkIdFromEntity(veh))
-end, false)
+	local form = Callbacks.Await("htb_garage:inspectForImpound", NetworkGetNetworkIdFromEntity(veh))
+	if type(form) ~= "table" then
+		return -- refused: the server has said why
+	end
 
-RegisterNetEvent("htb_garage:client:SetupForImpoundVehicleResults")
-AddEventHandler("htb_garage:client:SetupForImpoundVehicleResults", function(data)
 	local impounds = {}
-
-	for _, imp in ipairs(data.impounds) do -- keep the server's order (by name)
+	for _, imp in ipairs(form.impounds) do -- keep the server's order (by name)
 		table.insert(impounds, {
 			id = imp.impoundId,
 			displayName = imp.displayName,
 		})
 	end
 
-	local plate = data.data
-	OpenImpoundUI(plate, impounds)
-end)
+	OpenImpoundUI(form.plate, impounds)
+end, false)
+TriggerEvent("chat:addSuggestion", "/impound", "Impound the vehicle in front of you (impound staff)")
 
+-- The form's Send. The form stays open when the server refuses (it says why).
 RegisterNUICallback("impoundStore", function(impoundData, cb)
-	TriggerServerEvent("htb_garage:ImpoundVehicle", impoundData)
+	local message = Callbacks.Await("htb_garage:impound", impoundData)
+	if message then
+		-- The server has already removed the vehicle from the world
+		ToggleGUI(false)
+		Notify.send(message)
+	end
 
-	cb("ok")
+	cb({ impounded = message ~= nil })
 end)
 
-RegisterNetEvent("htb_garage:ImpoundResult")
-AddEventHandler("htb_garage:ImpoundResult", function(data)
-	-- The server has already removed the vehicle from the world
-	ToggleGUI(false)
-
-	Notify.send(data.message)
-end)
-
+-- At an impound lot: list the player's impounded vehicles. Call it from a thread.
 function FetchImpoundedPlayerVehicles(impoundName)
-	TriggerServerEvent("htb_garage:server:FetchImpoundedPlayerVehicles", impoundName)
+	local impoundedPlayerVehicles = Callbacks.Await("htb_garage:getImpoundedVehicles", impoundName)
+	if type(impoundedPlayerVehicles) ~= "table" then
+		return -- refused (or no answer)
+	end
+	Zones.Log("server sent impounded vehicles")
+	if #impoundedPlayerVehicles < 1 then
+		Notify.send(_U("no_vehicles_impounded"))
+		return
+	end
+
+	for _, veh in pairs(impoundedPlayerVehicles) do
+		veh.spawnName = GetDisplayNameFromVehicleModel(veh.model)
+	end
+
+	OpenImpoundRetrieveUI(impoundedPlayerVehicles, "/retrieve")
 end
 
 function OpenImpoundRetrieveUI(impoundedPlayerVehicles, route)
@@ -134,60 +146,39 @@ function OpenImpoundRetrieveUI(impoundedPlayerVehicles, route)
 	ToggleGUI(true, "enableImpound", route)
 end
 
-RegisterNetEvent("htb_garage:client:ReturnImpoundedPlayerVehicles")
-AddEventHandler("htb_garage:client:ReturnImpoundedPlayerVehicles", function(impoundedPlayerVehicles)
-	Zones.Log("server sent impounded vehicles")
-	if not impoundedPlayerVehicles or #impoundedPlayerVehicles < 1 then
-		Notify.send(_U("no_vehicles_impounded"))
-		return
-	end
-
-	for k, veh in pairs(impoundedPlayerVehicles) do
-		veh.spawnName = GetDisplayNameFromVehicleModel(veh.model)
-	end
-
-	OpenImpoundRetrieveUI(impoundedPlayerVehicles, "/retrieve")
-end)
-
+-- Pay for retrieve: the server checks and charges, then hands back the vehicle and the
+-- (configured) spot to spawn it at. Answers whether it was retrieved.
 RegisterNUICallback("impoundRetrieve", function(vehicle, cb)
-	local spawnPoint = DetermineImpoundRetrieveSpawnLocation(Config.Impounds[vehicle.impoundId].SpawnPoints)
-
+	local lot = type(vehicle) == "table" and Config.Impounds[vehicle.impoundId]
+	local spawnPoint = lot and DetermineImpoundRetrieveSpawnLocation(lot.SpawnPoints)
 	if spawnPoint == nil then
 		Notify.send(_U("spawn_point_occupied"))
+		cb({ retrieved = false })
 		return
 	end
 
-	TriggerServerEvent("htb_garage:server:ImpoundRetrieveVehicle", vehicle, spawnPoint)
+	local row, spawn = Callbacks.Await("htb_garage:impoundRetrieve", vehicle, spawnPoint)
+	if row then
+		DoTheSpawn(row.vehicle, spawn, false)
+		Notify.send(_U("impound_vehicle_released"))
+		ToggleGUI(false)
+	end
 
-	cb("ok")
+	cb({ retrieved = row ~= nil })
 end)
 
-RegisterNetEvent("htb_garage:client:VehicleImpoundRetrieved")
-AddEventHandler("htb_garage:client:VehicleImpoundRetrieved", function(vehicle, spawnPoint)
-	-- May want to call through to server here depending on how things go with OneSync Infinity and vehicle duplication
-	DoTheSpawn(vehicle.vehicle, spawnPoint, false)
-
-	local message = (_U("impound_vehicle_released")):format()
-	Notify.send(message)
-	ToggleGUI(false)
-end)
-
+-- Staff return a vehicle to its owner without the fee (the server checks who may)
 RegisterNUICallback("returnToOwner", function(data, cb)
-	if data.userIsImpoundManager == nil or data.userIsImpoundManager == false then
-		Notify.send(_U("return_not_auth"))
-		return
+	local message = nil
+	if type(data) == "table" and type(data.vehicle) == "table" then
+		message = Callbacks.Await("htb_garage:returnToOwner", data.vehicle)
 	end
-	if data ~= nil and data.vehicle ~= nil then
-		TriggerServerEvent("htb_garage:server:ReturnVehicleToOwner", data.vehicle)
+	if message then
+		Notify.send(message)
+		ToggleGUI(false)
 	end
 
-	cb("ok")
-end)
-
-RegisterNetEvent("htb_garage:client:VehicleReturnedToOwner")
-AddEventHandler("htb_garage:client:VehicleReturnedToOwner", function(message)
-	Notify.send(message)
-	ToggleGUI(false)
+	cb({ returned = message ~= nil })
 end)
 
 ----------------------------------------------------------------------------------------------------
@@ -195,12 +186,11 @@ end)
 -- release it to a parking spot at the impound it's held at. The server checks the job.
 
 RegisterCommand("ImpoundRelease", function()
-	TriggerServerEvent("htb_garage:server:OpenImpoundRelease")
-end, false)
-
-RegisterNetEvent("htb_garage:client:ImpoundReleaseList")
-AddEventHandler("htb_garage:client:ImpoundReleaseList", function(vehicles)
-	if not vehicles or #vehicles < 1 then
+	local vehicles = Callbacks.Await("htb_garage:getReleaseList")
+	if type(vehicles) ~= "table" then
+		return -- refused: the server has said why
+	end
+	if #vehicles < 1 then
 		Notify.send(_U("impound_release_none"))
 		return
 	end
@@ -215,7 +205,8 @@ AddEventHandler("htb_garage:client:ImpoundReleaseList", function(vehicles)
 		vehicles = vehicles,
 	})
 	ToggleGUI(true, "enableImpound", "/impoundRelease")
-end)
+end, false)
+TriggerEvent("chat:addSuggestion", "/ImpoundRelease", "Find and release an impounded vehicle (impound release staff)")
 
 -- The kind of entity the server must create for a model
 local function serverVehicleType(model)
@@ -235,17 +226,14 @@ local function serverVehicleType(model)
 	return "automobile"
 end
 
+-- Answers released = true once the server has parked the vehicle; the list stays open so
+-- several can be released, and the UI drops this one from it
 RegisterNUICallback("impoundRelease", function(vehicle, cb)
+	local plate = nil
 	if type(vehicle) == "table" and type(vehicle.plate) == "string" and vehicle.model then
-		TriggerServerEvent("htb_garage:server:ImpoundReleaseVehicle", vehicle.plate, serverVehicleType(vehicle.model))
+		plate = Callbacks.Await("htb_garage:release", vehicle.plate, serverVehicleType(vehicle.model))
 	end
-	cb("ok")
-end)
-
-RegisterNetEvent("htb_garage:client:ImpoundReleaseComplete")
-AddEventHandler("htb_garage:client:ImpoundReleaseComplete", function(plate)
-	-- The list stays open so several vehicles can be released; drop this one from it
-	SendNUIMessage({ type = "impoundReleaseComplete", plate = plate })
+	cb({ released = plate ~= nil })
 end)
 
 -- A released vehicle is created by the server, which can't apply mods, colours or damage.
