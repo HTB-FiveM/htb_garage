@@ -28,6 +28,10 @@ local OLD_REQUESTS = {
 	"htb_garage:server:FetchImpoundedPlayerVehicles",
 	"htb_garage:server:OpenImpoundRelease",
 	"htb_garage:server:ImpoundReleaseVehicle",
+	-- one-way events renamed to HTB Arena's convention
+	"htb_garage:StartTrackingEntity",
+	"htb_garage:SpawnCancelled",
+	"htb_garage:StopTrackingEntity",
 }
 local OLD_RESPONSES = {
 	"htb_garage:VehicleOwnershipResult",
@@ -43,6 +47,13 @@ local OLD_RESPONSES = {
 	"htb_garage:client:VehicleReturnedToOwner",
 	"htb_garage:client:ImpoundReleaseList",
 	"htb_garage:client:ImpoundReleaseComplete",
+	-- pushes renamed to HTB Arena's convention ("htb_garage:client:<name>"), or removed
+	"htb_garage:UpdateLocalVehicleInstances",
+	"htb_garage:HandleWarpToDock",
+	"htb_garage:ShowClientNotification",
+	"htb_garage:VehiclePurchased",
+	"htb_garage:DeleteVehicleAfterImpound",
+	"timeSync:updateTime",
 }
 
 describe("Requests are callbacks", function()
@@ -178,14 +189,74 @@ describe("Commands are described for the chat", function()
 			end
 		end
 		expect(next(offered[alice.id])).to_be(nil)
-		for _, command in ipairs({ "/garageToggleDebug", "/dumpVehicleInstances", "/settime" }) do
+		for _, command in ipairs({ "/garageToggleDebug", "/dumpVehicleInstances" }) do
 			expect(type(offered[pat.id][command][2])).to_be("string")
 		end
-		expect(#offered[pat.id]["/settime"][3]).to_be(3) -- hour, minute, second
 	end)
 
-	it("/settime is console only", function()
+	it("/settime is gone (a debug command that set every player's clock)", function()
 		local w = setup()
-		expect(w.serverCommands.settime.restricted).to_be(true)
+		expect(w.serverCommands.settime).to_be(nil)
+	end)
+end)
+
+-- HTB Arena's convention: "<resource>:<lowerCamel>" from client to server (callbacks and one-way
+-- events), "<resource>:client:<lowerCamel>" from server to client
+describe("Names follow HTB Arena's convention", function()
+	local function ours(name)
+		return name:find("htb_garage", 1, true) ~= nil
+	end
+
+	it("the server listens only for htb_garage:<lowerCamel>", function()
+		local w = setup()
+		local seen = 0
+		for name in pairs(w.serverNet) do
+			if ours(name) then
+				seen = seen + 1
+				local bare = name:gsub("^htb_callbacks:req:", "")
+				if not bare:match("^htb_garage:%l%w*$") then
+					error("server listens for " .. name)
+				end
+			end
+		end
+		expect(seen > 15).to_be(true)
+	end)
+
+	it("the client listens only for htb_garage:client:<lowerCamel> (and its callback answers)", function()
+		local _, alice = setup()
+		local seen = 0
+		for name in pairs(alice.client.net) do
+			if ours(name) and name ~= "htb_callbacks:res:htb_garage" then
+				seen = seen + 1
+				if not name:match("^htb_garage:client:%l%w*$") then
+					error("client listens for " .. name)
+				end
+			end
+		end
+		expect(seen).to_be(4) -- trackedVehicles, warpToDock, notify, vehiclePurchased
+	end)
+
+	it("everything the server sends a client is one of those, or a callback answer", function()
+		local w, alice, bob = setup()
+		local list = F.openGarage(w, alice)
+		w:advance(2100)
+		w:nui(alice, "takeOut", { vehicle = list[1], payForRetrieve = false })
+		w:settle(1000)
+		w:advance(2100)
+		w:nui(alice, "transferOwnership", { plate = "ABC 123", newOwner = { serverId = bob.id, name = "Bob" } })
+		w:settle()
+		F.ask(w, alice, "takeOut", 42, F.GARAGE, false) -- refused: a notification
+		w:settle()
+		local kinds = {}
+		for _, sent in ipairs(w.sent) do
+			if ours(sent.name) and sent.name ~= "htb_callbacks:res:htb_garage" then
+				if not sent.name:match("^htb_garage:client:%l%w*$") then
+					error("server sent " .. sent.name)
+				end
+				kinds[sent.name] = true
+			end
+		end
+		expect(kinds["htb_garage:client:trackedVehicles"]).to_be(true)
+		expect(kinds["htb_garage:client:vehiclePurchased"]).to_be(true)
 	end)
 end)

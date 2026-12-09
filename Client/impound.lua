@@ -77,7 +77,7 @@ RegisterCommand("impound", function()
 	end
 
 	-- Send the network id so the server can check the real vehicle (plate, distance)
-	local form = Callbacks.Await("htb_garage:inspectForImpound", NetworkGetNetworkIdFromEntity(veh))
+	local form = Callbacks.Await(Ev("inspectForImpound"), NetworkGetNetworkIdFromEntity(veh))
 	if type(form) ~= "table" then
 		return -- refused: the server has said why
 	end
@@ -96,7 +96,7 @@ TriggerEvent("chat:addSuggestion", "/impound", "Impound the vehicle in front of 
 
 -- The form's Send. The form stays open when the server refuses (it says why).
 RegisterNUICallback("impoundStore", function(impoundData, cb)
-	local message = Callbacks.Await("htb_garage:impound", impoundData)
+	local message = Callbacks.Await(Ev("impound"), impoundData)
 	if message then
 		-- The server has already removed the vehicle from the world
 		ToggleGUI(false)
@@ -108,7 +108,7 @@ end)
 
 -- At an impound lot: list the player's impounded vehicles. Call it from a thread.
 function FetchImpoundedPlayerVehicles(impoundName)
-	local impoundedPlayerVehicles = Callbacks.Await("htb_garage:getImpoundedVehicles", impoundName)
+	local impoundedPlayerVehicles = Callbacks.Await(Ev("getImpoundedVehicles"), impoundName)
 	if type(impoundedPlayerVehicles) ~= "table" then
 		return -- refused (or no answer)
 	end
@@ -157,7 +157,7 @@ RegisterNUICallback("impoundRetrieve", function(vehicle, cb)
 		return
 	end
 
-	local row, spawn = Callbacks.Await("htb_garage:impoundRetrieve", vehicle, spawnPoint)
+	local row, spawn = Callbacks.Await(Ev("impoundRetrieve"), vehicle, spawnPoint)
 	if row then
 		DoTheSpawn(row.vehicle, spawn, false)
 		Notify.send(_U("impound_vehicle_released"))
@@ -171,7 +171,7 @@ end)
 RegisterNUICallback("returnToOwner", function(data, cb)
 	local message = nil
 	if type(data) == "table" and type(data.vehicle) == "table" then
-		message = Callbacks.Await("htb_garage:returnToOwner", data.vehicle)
+		message = Callbacks.Await(Ev("returnToOwner"), data.vehicle)
 	end
 	if message then
 		Notify.send(message)
@@ -186,7 +186,7 @@ end)
 -- release it to a parking spot at the impound it's held at. The server checks the job.
 
 RegisterCommand("ImpoundRelease", function()
-	local vehicles = Callbacks.Await("htb_garage:getReleaseList")
+	local vehicles = Callbacks.Await(Ev("getReleaseList"))
 	if type(vehicles) ~= "table" then
 		return -- refused: the server has said why
 	end
@@ -231,7 +231,7 @@ end
 RegisterNUICallback("impoundRelease", function(vehicle, cb)
 	local plate = nil
 	if type(vehicle) == "table" and type(vehicle.plate) == "string" and vehicle.model then
-		plate = Callbacks.Await("htb_garage:release", vehicle.plate, serverVehicleType(vehicle.model))
+		plate = Callbacks.Await(Ev("release"), vehicle.plate, serverVehicleType(vehicle.model))
 	end
 	cb({ released = plate ~= nil })
 end)

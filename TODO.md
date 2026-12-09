@@ -19,7 +19,7 @@ Outstanding items from the security review of the 2.1.0 changes.
 
 ## Hardening
 
-- [ ] **Only send players their own tracked vehicles.** `htb_garage:UpdateLocalVehicleInstances` broadcasts the network ids of every tracked vehicle to every client, which lets anyone locate other players' vehicles. Each client only needs its own vehicles (for duplicate checks and GPS waypoints).
+- [ ] **Only send players their own tracked vehicles.** `htb_garage:client:trackedVehicles` broadcasts the network ids of every tracked vehicle to every client, which lets anyone locate other players' vehicles. Each client only needs its own vehicles (for duplicate checks and GPS waypoints).
 - [ ] **Vehicle mods are trusted from the client.** The server can't read most vehicle mods, so the properties saved on store come from the client. Plate, model and ownership are verified; mods and colours can't be.
 - [ ] **Garage spawn bay is chosen by the client.** Impound spawn points are validated against the config, but garage spawn positions are calculated client side.
 
@@ -34,4 +34,3 @@ Outstanding items from the security review of the 2.1.0 changes.
 
 - [ ] **Check translated text in the built UI.** The impound "Pay for retrieve" button went blank because a leftover `$t('greeting', ...)` threw a `SyntaxError` in the built UI (removed). The cause isn't known: it is *not* the `[htb]` folder name (checked: the i18n plugin matches bracketed paths fine, and the HTB resource template builds and renders `$t` text from a `[htb]` folder). Before adding translated text here, build and open the screen in game (or follow the template's built-UI check) to confirm it renders.
 
-- [ ] Remove the `/settime` debug command (`Server/main.lua`) and the `timeSync:updateTime` client handler (`Client/main.lua`).

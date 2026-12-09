@@ -1,3 +1,12 @@
+-- Every net event and callback is "<resource>:<name>", HTB Arena's convention: client to server
+-- "htb_garage:takeOut", server to client "htb_garage:client:notify", server only
+-- "htb_garage:server:suspiciousActivity". Code names them with Ev("takeOut").
+RESOURCE = GetCurrentResourceName()
+
+function Ev(name)
+  return RESOURCE .. ":" .. name
+end
+
 -- Generic string trim function
 function trim(s)
   return (string.gsub(s, "^%s*(.-)%s*$", "%1"))

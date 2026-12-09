@@ -28,13 +28,11 @@ function SetTrackedVehicles(vehicles)
 end
 
 -- The server broadcasts the whole list whenever it changes
-RegisterNetEvent("htb_garage:UpdateLocalVehicleInstances")
-AddEventHandler("htb_garage:UpdateLocalVehicleInstances", function(vehicles)
+RegisterNetEvent(Ev("client:trackedVehicles"), function(vehicles)
 	SetTrackedVehicles(vehicles)
 end)
 
-RegisterNetEvent("htb_garage:HandleWarpToDock")
-AddEventHandler("htb_garage:HandleWarpToDock", function(pos)
+RegisterNetEvent(Ev("client:warpToDock"), function(pos)
 	local ped = PlayerPedId()
 	SetEntityCoords(
 		ped, --[[ Entity ]]
@@ -92,7 +90,7 @@ function StoreVehicle(vehicleType, garageName)
 				local vehicleProps = GetVehicleProperties(vehicle)
 				if vehicleProps ~= nil then
 					-- nil: refused (the server says why)
-					local stored = Callbacks.Await("htb_garage:store", vehicleProps, networkId, vehicleType, garageName)
+					local stored = Callbacks.Await(Ev("store"), vehicleProps, networkId, vehicleType, garageName)
 					if stored then
 						vehicleStored(vehicle, vehicleType)
 					end
@@ -129,7 +127,7 @@ local OWNERSHIP_TIMEOUT_MS = 5000
 
 -- Asks without waiting (the zones check every frame): the answer fills the cache
 local function askOwnership(plate)
-	Callbacks.Trigger("htb_garage:checkOwnership", function(ok, owned, vehicleType)
+	Callbacks.Trigger(Ev("checkOwnership"), function(ok, owned, vehicleType)
 		if not ok then
 			return -- no answer: asked again once the request times out
 		end
@@ -271,7 +269,7 @@ function DoesVehicleExist(plate)
 		if DoesEntityExist(vehicleEntity) then
 			doesVehicleExist = true
 		else
-			TriggerServerEvent("htb_garage:StopTrackingEntity", plate)
+			TriggerServerEvent(Ev("stopTracking"), plate)
 			doesVehicleExist = false
 		end
 	end
@@ -393,7 +391,7 @@ end)
 -- Ask the server for the vehicle and spawn what it hands out. Answers whether it was handed out.
 local function takeOut(vehicle, payForRetrieve)
 	ToggleGUI(false)
-	local row = Callbacks.Await("htb_garage:takeOut", vehicle.plate, vehicle.garage, payForRetrieve)
+	local row = Callbacks.Await(Ev("takeOut"), vehicle.plate, vehicle.garage, payForRetrieve)
 	if not row then
 		return false -- refused: the server has said why
 	end
@@ -442,13 +440,13 @@ RegisterNUICallback("setGpsMarker", function(data, cb)
 end)
 
 RegisterNUICallback("setVehicleName", function(data, cb)
-	local saved = Callbacks.Await("htb_garage:setVehicleName", data.plate, data.newName)
+	local saved = Callbacks.Await(Ev("setVehicleName"), data.plate, data.newName)
 
 	cb({ saved = saved == true })
 end)
 
 RegisterNUICallback("transferOwnership", function(data, cb)
-	local sold, message = Callbacks.Await("htb_garage:transfer", data.plate, data.newOwner)
+	local sold, message = Callbacks.Await(Ev("transfer"), data.plate, data.newOwner)
 	if type(message) == "string" then
 		Notify.send(message)
 	end
@@ -460,7 +458,7 @@ end)
 
 -- Answers the players near enough to sell to, nearest first
 RegisterNUICallback("fetchNearbyPlayers", function(data, cb)
-	local players = Callbacks.Await("htb_garage:getNearbyPlayers")
+	local players = Callbacks.Await(Ev("getNearbyPlayers"))
 
 	cb({ players = type(players) == "table" and players or {} })
 end)
@@ -469,12 +467,9 @@ end)
 -- Impound related stuff
 --------------------------
 
-RegisterNetEvent("htb_garage:DeleteVehicleAfterImpound")
-AddEventHandler("htb_garage:DeleteVehicleAfterImpound", function(vehiclePlate) end)
-
 -- Open a garage's menu with the player's vehicles of its type. Call it from a thread.
 function OpenGarage(vehicleType, garageName)
-	local vehicles = Callbacks.Await("htb_garage:getGarageVehicles", vehicleType, garageName)
+	local vehicles = Callbacks.Await(Ev("getGarageVehicles"), vehicleType, garageName)
 	if type(vehicles) ~= "table" then
 		return -- refused (or no answer)
 	end
@@ -623,7 +618,7 @@ function DoTheSpawn(vehicle, spawnPoint, teleportPlayerToVehicle)
 			-- The server already marked the vehicle as out; this registers the entity
 			-- against the spawn ticket the server issued for it. The server hands out the
 			-- keys once it has confirmed the spawn.
-			TriggerServerEvent("htb_garage:StartTrackingEntity", carplate, networkId)
+			TriggerServerEvent(Ev("startTracking"), carplate, networkId)
 		end,
 		true
 	)
@@ -653,7 +648,7 @@ function SpawnFromGarage(vehicle, garageName)
 	if spawnPoint == nil then
 		Notify.send(_U("spawn_point_occupied"))
 		-- Let the server put the vehicle back in the garage
-		TriggerServerEvent("htb_garage:SpawnCancelled", vehicle.plate)
+		TriggerServerEvent(Ev("spawnCancelled"), vehicle.plate)
 	else
 		-- May want to call through to server here depending on how things go with OneSync Infinity and vehicle duplication
 		DoTheSpawn(vehicle.vehicle, spawnPoint, Config.TeleportToVehicleOnSpawn)
@@ -661,8 +656,7 @@ function SpawnFromGarage(vehicle, garageName)
 end
 
 -- Someone sold this player a vehicle (the seller asked; the buyer is only told)
-RegisterNetEvent("htb_garage:VehiclePurchased")
-AddEventHandler("htb_garage:VehiclePurchased", function(message)
+RegisterNetEvent(Ev("client:vehiclePurchased"), function(message)
 	Notify.send(message)
 	ForgetVehicleOwnership()
 end)
@@ -785,11 +779,3 @@ function SetLightsHealth(vehicle, lightsState)
 		end
 	end
 end
-
-RegisterNetEvent("timeSync:updateTime")
-AddEventHandler("timeSync:updateTime", function(hour, minute, second)
-	-- freeze = false means time will continue advancing from this point
-	NetworkOverrideClockTime(hour, minute, second)
-	-- if you want to *freeze* the world at exactly that time, uncomment:
-	-- PauseClock(true)
-end)

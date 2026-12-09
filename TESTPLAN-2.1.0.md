@@ -1,8 +1,8 @@
 # htb_garage 2.1.0 test plan
 
 > Since htb_callbacks (see the changelog), the client's requests are callbacks
-> (`htb_callbacks:req:htb_garage:<name>`), not the `htb_garage:...` events this plan's cheat
-> helper sends. The automated specs in `tests/` cover the same cheats; `tests/lib/fixtures.lua`
+> (`htb_callbacks:req:htb_garage:<name>`), and the one-way events are renamed
+> (`htb_garage:startTracking`, ...), so this plan's cheat helper sends names that no longer exist. The automated specs in `tests/` cover the same cheats; `tests/lib/fixtures.lua`
 > (`F.REQUESTS`) maps each request to its current name.
 
 Covers the impound feature and the server side security changes. Work through the sections in order: later sections assume the earlier ones pass.

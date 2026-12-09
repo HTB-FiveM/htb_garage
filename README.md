@@ -30,8 +30,8 @@
 
 - **Breaking:** needs [htb_callbacks](https://github.com/HTB-FiveM/htb_callbacks) (MIT, by Harry The Bastard, no framework needed). Ensure it before htb_garage. Every question the client asks the server (open a garage, take out, store, sell, the nearby buyers, impound, the impound lot, /ImpoundRelease, ...) is now one callback that waits for its answer, instead of a request event and a separate reply event. The server's checks are unchanged; a refused request is answered straight away with nothing.
 - The UI's requests are answered with what happened (sold, released, the nearby players), so the UI no longer waits for follow-up messages.
-- The buyer of a vehicle is told with `htb_garage:VehiclePurchased` (was `htb_garage:TransferOwnershipResult`).
-- `/settime` is console only (restricted).
+- **Breaking:** event names follow one pattern, HTB Arena's: client to server `htb_garage:<lowerCamel>`, server to client `htb_garage:client:<lowerCamel>`. If another resource listened for or sent these, rename: `StartTrackingEntity` -> `startTracking`, `SpawnCancelled` -> `spawnCancelled`, `StopTrackingEntity` -> `stopTracking`, `UpdateLocalVehicleInstances` -> `client:trackedVehicles`, `HandleWarpToDock` -> `client:warpToDock`, `ShowClientNotification` -> `client:notify`. The buyer of a vehicle is told with `htb_garage:client:vehiclePurchased` (was `htb_garage:TransferOwnershipResult`). The exports and `htb_garage:server:suspiciousActivity` are unchanged.
+- Removed the `/settime` debug command and its `timeSync:updateTime` client event, and the unused `htb_garage:DeleteVehicleAfterImpound`.
 
 ### Fixed
 
@@ -296,7 +296,9 @@ Other server resources should use the exports rather than network events. Client
 - `exports.htb_garage:StopTrackingVehicle(plate)`
 - `exports.htb_garage:GiveVehicleKeys(playerId, plate, lifetime)` where lifetime is `permanent` or `temporary`
 
-The admin commands `garageToggleDebug` and `dumpVehicleInstances` are restricted. Grant them with `add_ace group.admin command.garageToggleDebug allow`. `settime` is for the server console.
+The admin commands `garageToggleDebug` and `dumpVehicleInstances` are restricted. Grant them with `add_ace group.admin command.garageToggleDebug allow`.
+
+Event names: `htb_garage:<name>` from client to server (callbacks and one-way events), `htb_garage:client:<name>` from server to client, `htb_garage:server:<name>` on the server only. The code writes them as `Ev("<name>")` (`common.lua`), and `Security.RegisterCallback` / `RegisterNetEvent` take the bare name.
 
 **Tests**
 

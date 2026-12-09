@@ -7,17 +7,20 @@ UI).
 
 ## How a request travels
 
+- **Names** follow HTB Arena's convention: `htb_garage:<lowerCamel>` from client to server,
+  `htb_garage:client:<lowerCamel>` from server to client, `htb_garage:server:<lowerCamel>` on the
+  server only. Code writes `Ev("<name>")` (`common.lua`); the gate takes the bare name.
 - **A question** (the client waits for the answer) is an htb_callbacks callback:
-  `Callbacks.Await("htb_garage:<name>", ...)` on the client and a handler registered with
+  `Callbacks.Await(Ev("<name>"), ...)` on the client and a handler registered with
   `Security.RegisterCallback` on the server. The gate rejects non-player sources, rate limits each
   player per callback (`cooldownMs`), and type checks the arguments (a wrong type is flagged). A
   refused request is answered at once with nothing (nil on the client), so nobody waits for the
-  10 s timeout. The server tells the player why with a notification (`htb_garage:ShowClientNotification`).
+  10 s timeout. The server tells the player why with a notification (`htb_garage:client:notify`).
 - **A one-way message** (the client reports something and expects nothing back) is a net event
-  through `Security.RegisterNetEvent`: `StartTrackingEntity`, `SpawnCancelled`, `StopTrackingEntity`.
-- **The server telling clients** what they didn't ask: `UpdateLocalVehicleInstances` (the tracked
-  vehicles, to everyone, on every change), `HandleWarpToDock`, `ShowClientNotification`,
-  `VehiclePurchased` (to the buyer), `timeSync:updateTime` (/settime).
+  through `Security.RegisterNetEvent`: `startTracking`, `spawnCancelled`, `stopTracking`.
+- **The server telling clients** what they didn't ask: `client:trackedVehicles` (the tracked
+  vehicles, to everyone, on every change), `client:warpToDock`, `client:notify`,
+  `client:vehiclePurchased` (to the buyer).
 - **The UI** (Vue, `htb_garage-ui`) gets messages from the Lua by `type` (`SendNUIMessage`) and
   asks with `fetch("https://htb_garage/<name>")`. Every NUI callback answers (`cb`) with the
   outcome, on every path.
@@ -53,14 +56,14 @@ and to set GPS waypoints.
 
 - **On character load:** the client asks `getTrackedVehicles` once (cooldown 5 s).
 - **Start:** a client that spawned a vehicle it was handed (a spawn ticket) reports
-  `StartTrackingEntity(plate, netId)`. The server waits up to 10 s for the entity, checks the ticket
+  `startTracking(plate, netId)`. The server waits up to 10 s for the entity, checks the ticket
   is this player's and still current, and checks the model matches the saved one. A different
   model is flagged, deleted and the vehicle returned to the garage. Once confirmed, the server
   tracks the vehicle and gives the player permanent keys.
 - **Spawn tickets:** last 60 s (`SpawnTicketSeconds`), checked every 30 s. An expired ticket whose
-  vehicle never appeared puts the vehicle back in the garage, as does `SpawnCancelled` (from the
+  vehicle never appeared puts the vehicle back in the garage, as does `spawnCancelled` (from the
   ticket's own player only) and the player dropping. A vehicle that did appear stays out.
-- **Stop:** `StopTrackingEntity(plate)` from a client whose copy of a tracked vehicle is gone; the
+- **Stop:** `stopTracking(plate)` from a client whose copy of a tracked vehicle is gone; the
   server forgets it only if the entity really is gone.
 - **Exports** for other server resources: `StartTrackingVehicle(plate, netId)`,
   `StopTrackingVehicle(plate)`, `GiveVehicleKeys(playerId, plate, "permanent"|"temporary")`.
@@ -122,7 +125,7 @@ out"; impounded; not stored), then asks `takeOut(plate, garage, false)`.
   1.5 m clear. A dock uses its `SpawnPos`; a hangar uses its own `SpawnPoint`, which must be clear
   by `Clearance` (10 m). The saved damage, mods, tyres, windows and doors are applied.
   `Config.TeleportToVehicleOnSpawn` puts the player in. When nothing is free: "spawn point
-  occupied", and `SpawnCancelled` puts it back.
+  occupied", and `spawnCancelled` puts it back.
 - **Answer to the UI:** `{ ok }`.
 
 Specs: `take_out_spec.lua`.
@@ -174,7 +177,7 @@ you to transfer ownership" for 3 s. The second "Transfer" stays disabled until a
 The client asks `transfer(plate, { serverId })`. The server checks the buyer is a real, other
 player (otherwise it flags), and within `TransferDistance` (15 m) (otherwise "too far"). It moves
 the row from the seller's identifier to the buyer's, both taken from the server. Sold: "Sold
-vehicle X" for the seller, `VehiclePurchased` ("Purchased vehicle X") for the buyer, the seller's
+vehicle X" for the seller, `client:vehiclePurchased` ("Purchased vehicle X") for the buyer, the seller's
 keys removed, and the buyer given keys if the vehicle is out. Not the seller's: "Failed to sell
 vehicle X". The UI drops the row only when the answer is `{ sold: true }`.
 
@@ -290,7 +293,6 @@ Specs: `impound_spec.lua` (/ImpoundRelease); UI: `impound.store.spec.ts`,
 | `/garagezones` | client | anyone | traces the points in F8 |
 | `/garageToggleDebug` | server | ace `command.garageToggleDebug` | debug output |
 | `/dumpVehicleInstances` | server | ace | prints the tracked vehicles |
-| `/settime h m s` | server | console | sets every client's clock |
 
 Each is described for the chat's suggestions on its own side; the server's only to players
 allowed to run them. Specs: `callbacks_spec.lua`, the test kit's command check.

@@ -45,7 +45,7 @@ function Security.Flag(playerId, eventName, reason)
 		)
 	)
 
-	TriggerEvent("htb_garage:server:suspiciousActivity", playerId, eventName, reason)
+	TriggerEvent(Ev("server:suspiciousActivity"), playerId, eventName, reason)
 
 	if settings.KickOnSuspicious and isValidPlayer(playerId) then
 		DropPlayer(playerId, settings.KickMessage or "Kicked for suspicious activity")
@@ -102,11 +102,12 @@ end
 
 --- Register a one-way network event (the client tells the server something and expects no
 -- answer) that only real players can call.
--- @param eventName string
+-- @param name string  without the resource: "startTracking" registers "htb_garage:startTracking"
 -- @param opts table|nil  { args = { "string", "number?" }, cooldownMs = 500 }
 -- @param handler function(playerId, ...)  receives the validated caller as its first argument
-function Security.RegisterNetEvent(eventName, opts, handler)
+function Security.RegisterNetEvent(name, opts, handler)
 	local argSpecs, cooldownMs = options(opts)
+	local eventName = Ev(name)
 
 	RegisterNetEvent(eventName, function(...)
 		-- Capture source straight away: it is reset after the handler yields
@@ -121,15 +122,17 @@ end
 --- Register a callback (htb_callbacks): the client asks and waits for what the handler
 -- returns. A request that fails the checks gets no values back (nil on the client), straight
 -- away, so the client never waits for an answer that isn't coming.
--- @param name string  the callback name, "htb_garage:<what>"
+-- @param name string  without the resource: "takeOut" registers "htb_garage:takeOut", which the
+--   client asks with Callbacks.Await(Ev("takeOut"), ...)
 -- @param opts table|nil  { args = { "string", "number?" }, cooldownMs = 500 }
 -- @param handler function(playerId, ...) -> the answer
 function Security.RegisterCallback(name, opts, handler)
 	local argSpecs, cooldownMs = options(opts)
+	local requestName = Ev(name)
 
-	Callbacks.Register(name, function(playerId, ...)
+	Callbacks.Register(requestName, function(playerId, ...)
 		local args = table.pack(...)
-		if not admit(playerId, name, argSpecs, cooldownMs, args) then
+		if not admit(playerId, requestName, argSpecs, cooldownMs, args) then
 			return
 		end
 		return handler(playerId, table.unpack(args, 1, args.n))

@@ -1,5 +1,4 @@
-RegisterNetEvent("htb_garage:ShowClientNotification")
-AddEventHandler("htb_garage:ShowClientNotification", function(message)
+RegisterNetEvent(Ev("client:notify"), function(message)
 	Notify.send(message)
 end)
 

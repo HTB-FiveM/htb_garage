@@ -7,7 +7,7 @@ Framework, frameworkName = LoadAdapter("framework", Config.RolePlayFramework or 
 -- (later changes arrive with the UpdateLocalVehicleInstances broadcast)
 Framework.onPlayerLoaded(function()
 	Citizen.CreateThread(function()
-		local tracked = Callbacks.Await("htb_garage:getTrackedVehicles")
+		local tracked = Callbacks.Await(Ev("getTrackedVehicles"))
 		if type(tracked) == "table" then
 			SetTrackedVehicles(tracked)
 		end

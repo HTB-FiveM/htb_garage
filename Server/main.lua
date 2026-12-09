@@ -39,7 +39,7 @@ local function isSet(value)
 end
 
 local function notify(playerId, message)
-	TriggerClientEvent("htb_garage:ShowClientNotification", playerId, message)
+	TriggerClientEvent(Ev("client:notify"), playerId, message)
 end
 
 local function decodeProps(json_text)
@@ -120,7 +120,7 @@ end
 -- Vehicle tracking (which owned vehicles are currently out in the world)
 -------------------------------------------------------------------------------------------
 local function broadcastInstances()
-	TriggerClientEvent("htb_garage:UpdateLocalVehicleInstances", -1, vehicleInstances)
+	TriggerClientEvent(Ev("client:trackedVehicles"), -1, vehicleInstances)
 	if garageDebug then
 		Citizen.Trace(json.encode(vehicleInstances) .. "\n")
 	end
@@ -235,13 +235,13 @@ end)
 
 -- A player whose character has loaded asks which owned vehicles are out in the world. (Later
 -- changes reach every client through the UpdateLocalVehicleInstances broadcast.)
-Security.RegisterCallback("htb_garage:getTrackedVehicles", { cooldownMs = 5000 }, function(playerId)
+Security.RegisterCallback("getTrackedVehicles", { cooldownMs = 5000 }, function(playerId)
 	return vehicleInstances
 end)
 
 -- Rename one of the player's own vehicles. Answers whether a vehicle was renamed.
 Security.RegisterCallback(
-	"htb_garage:setVehicleName",
+	"setVehicleName",
 	{ args = { "string", "string?" }, cooldownMs = 1000 },
 	function(playerId, plate, newName)
 		newName = Security.CleanString(newName, sec.MaxVehicleNameLength)
@@ -261,7 +261,7 @@ Security.RegisterCallback(
 -- reveals nothing about other owners.
 -- Answers owned (boolean) and, only when owned, the vehicle's type.
 Security.RegisterCallback(
-	"htb_garage:checkOwnership",
+	"checkOwnership",
 	{ args = { "string" }, cooldownMs = 500 },
 	function(playerId, plate)
 		local clean = Security.CleanString(plate, 16)
@@ -279,16 +279,16 @@ Security.RegisterCallback(
 
 -- The player's vehicles of this type, for the garage menu (nil when refused)
 Security.RegisterCallback(
-	"htb_garage:getGarageVehicles",
+	"getGarageVehicles",
 	{ args = { "string", "string" }, cooldownMs = 1000 },
 	function(playerId, vehicleType, garageName)
 		local garage = getGarage(vehicleType, garageName)
 		if not garage or not garage.GarageMenuLocation then
-			Security.Flag(playerId, "htb_garage:getGarageVehicles", "unknown garage " .. garageName)
+			Security.Flag(playerId, Ev("getGarageVehicles"), "unknown garage " .. garageName)
 			return nil
 		end
 		if not Security.IsPlayerNear(playerId, garage.GarageMenuLocation.Pos, sec.InteractionDistance) then
-			Security.Flag(playerId, "htb_garage:getGarageVehicles", "opened garage " .. garageName .. " from a distance")
+			Security.Flag(playerId, Ev("getGarageVehicles"), "opened garage " .. garageName .. " from a distance")
 			return nil
 		end
 
@@ -304,10 +304,10 @@ Security.RegisterCallback(
 -- Take a vehicle out (or pay to recall one that's out). Answers the vehicle's row for the
 -- client to spawn, with a spawn ticket issued for it; nil when refused.
 Security.RegisterCallback(
-	"htb_garage:takeOut",
+	"takeOut",
 	{ args = { "string", "string", "boolean?" }, cooldownMs = 1000 },
 	function(playerId, plate, garageName, payForRetrieve)
-		local eventName = "htb_garage:takeOut"
+		local eventName = Ev("takeOut")
 		local identifier = Framework.getIdentifier(playerId)
 
 		local vehicle = MySQL.single.await(qu.SqlGetVehicle.handle, {
@@ -379,7 +379,7 @@ Security.RegisterCallback(
 )
 
 -- The client couldn't find a free spot to spawn the vehicle it was given
-Security.RegisterNetEvent("htb_garage:SpawnCancelled", { args = { "string" } }, function(playerId, plate)
+Security.RegisterNetEvent("spawnCancelled", { args = { "string" } }, function(playerId, plate)
 	local key = Security.NormalisePlate(plate)
 	local ticket = spawnTickets[key]
 	if ticket and ticket.playerId == playerId then
@@ -388,7 +388,7 @@ Security.RegisterNetEvent("htb_garage:SpawnCancelled", { args = { "string" } }, 
 end)
 
 Security.RegisterNetEvent(
-	"htb_garage:StartTrackingEntity",
+	"startTracking",
 	{ args = { "string", "number" } },
 	function(playerId, plate, networkId)
 		local key = Security.NormalisePlate(plate)
@@ -424,7 +424,7 @@ Security.RegisterNetEvent(
 		end
 
 		if ticket.model and Security.NormaliseHash(GetEntityModel(entity)) ~= ticket.model then
-			Security.Flag(playerId, "htb_garage:StartTrackingEntity", "spawned a different model for plate " .. plate)
+			Security.Flag(playerId, Ev("startTracking"), "spawned a different model for plate " .. plate)
 			DeleteEntity(entity)
 			restoreIfNotSpawned(ticket)
 			return
@@ -438,7 +438,7 @@ Security.RegisterNetEvent(
 	end
 )
 
-Security.RegisterNetEvent("htb_garage:StopTrackingEntity", { args = { "string" } }, function(playerId, plate)
+Security.RegisterNetEvent("stopTracking", { args = { "string" } }, function(playerId, plate)
 	local tracked = vehicleInstances[trim(plate)]
 	if not tracked then
 		return
@@ -456,10 +456,10 @@ end)
 -- saved (the server removes the vehicle itself after the driver has climbed out); nil when
 -- refused.
 Security.RegisterCallback(
-	"htb_garage:store",
+	"store",
 	{ args = { "table", "number", "string", "string" }, cooldownMs = 2000 },
 	function(playerId, vehicleProps, networkId, vehicleType, garageName)
-		local eventName = "htb_garage:store"
+		local eventName = Ev("store")
 
 		local garage = getGarage(vehicleType, garageName)
 		if not garage or not garage.DeletePoint then
@@ -548,7 +548,7 @@ Security.RegisterCallback(
 				local dryPoint = garage.DeletePoint.DryPoint
 				if vehicleType == "boat" and dryPoint and DoesEntityExist(entity) then
 					for _, occupantId in ipairs(Security.GetPlayersInVehicle(entity)) do
-						TriggerClientEvent("htb_garage:HandleWarpToDock", occupantId, dryPoint)
+						TriggerClientEvent(Ev("client:warpToDock"), occupantId, dryPoint)
 					end
 					Citizen.Wait(500)
 				end
@@ -565,7 +565,7 @@ Security.RegisterCallback(
 )
 
 -- The players near enough to sell a vehicle to, nearest first: { { name, serverId }, ... }
-Security.RegisterCallback("htb_garage:getNearbyPlayers", { cooldownMs = 1000 }, function(playerId)
+Security.RegisterCallback("getNearbyPlayers", { cooldownMs = 1000 }, function(playerId)
 	local myCoords = GetEntityCoords(GetPlayerPed(playerId))
 	local radius = sec.NearbyPlayersRadius or 15.0
 	local maxPlayers = Config.MaxPlayersInTransferList
@@ -606,12 +606,12 @@ end)
 -- Sell a vehicle to a nearby player. Answers sold (boolean) and the message for the seller;
 -- nothing when refused outright. The buyer is told by an event (they didn't ask).
 Security.RegisterCallback(
-	"htb_garage:transfer",
+	"transfer",
 	{ args = { "string", "table" }, cooldownMs = 2000 },
 	function(playerId, plate, newOwner)
 		local buyerId = tonumber(newOwner.serverId)
 		if not buyerId or buyerId == playerId or not Security.IsValidPlayer(buyerId) then
-			Security.Flag(playerId, "htb_garage:transfer", "invalid buyer " .. tostring(newOwner.serverId))
+			Security.Flag(playerId, Ev("transfer"), "invalid buyer " .. tostring(newOwner.serverId))
 			return nil
 		end
 
@@ -632,7 +632,7 @@ Security.RegisterCallback(
 			return false, "Failed to sell vehicle " .. plate
 		end
 
-		TriggerClientEvent("htb_garage:VehiclePurchased", buyerId, "Purchased vehicle " .. plate)
+		TriggerClientEvent(Ev("client:vehiclePurchased"), buyerId, "Purchased vehicle " .. plate)
 
 		-- The keys go with the vehicle: the seller loses theirs, and if the vehicle is
 		-- out the buyer gets a set
@@ -652,7 +652,7 @@ Security.RegisterCallback(
 -- { plate, impounds = { { impoundId, displayName } } }, and remembers the vehicle for the
 -- impound request that follows; nil when refused.
 Security.RegisterCallback(
-	"htb_garage:inspectForImpound",
+	"inspectForImpound",
 	{ args = { "number" }, cooldownMs = 1000 },
 	function(playerId, networkId)
 		if not isImpoundStaff(playerId) then
@@ -717,10 +717,10 @@ end
 -- The impound form's Send: impound the vehicle inspected with inspectForImpound. Answers the
 -- message for the officer once it's impounded; nil when refused (the form stays open).
 Security.RegisterCallback(
-	"htb_garage:impound",
+	"impound",
 	{ args = { "table" }, cooldownMs = 1000 },
 	function(playerId, impoundData)
-		local eventName = "htb_garage:impound"
+		local eventName = Ev("impound")
 
 		if not isImpoundStaff(playerId) then
 			notify(playerId, _U("impound_not_auth"))
@@ -826,10 +826,10 @@ end
 -- An owner pays to collect their vehicle from the lot. Answers the vehicle's row and the
 -- (configured) spot to spawn it at, with a spawn ticket issued; nil when refused.
 Security.RegisterCallback(
-	"htb_garage:impoundRetrieve",
+	"impoundRetrieve",
 	{ args = { "table", "table" }, cooldownMs = 2000 },
 	function(playerId, vehicle, spawnPoint)
-		local eventName = "htb_garage:impoundRetrieve"
+		local eventName = Ev("impoundRetrieve")
 		if type(vehicle.plate) ~= "string" then
 			return nil
 		end
@@ -905,10 +905,10 @@ Security.RegisterCallback(
 -- Staff release a vehicle back to its owner's garage without the fee. Answers the message
 -- for the officer; nil when refused.
 Security.RegisterCallback(
-	"htb_garage:returnToOwner",
+	"returnToOwner",
 	{ args = { "table" }, cooldownMs = 2000 },
 	function(playerId, vehicle)
-		local eventName = "htb_garage:returnToOwner"
+		local eventName = Ev("returnToOwner")
 		if type(vehicle.plate) ~= "string" then
 			return
 		end
@@ -951,16 +951,16 @@ Security.RegisterCallback(
 -- At an impound lot: the player's impounded vehicles (every lot), with whether each can be
 -- collected here and now; nil when refused.
 Security.RegisterCallback(
-	"htb_garage:getImpoundedVehicles",
+	"getImpoundedVehicles",
 	{ args = { "string" }, cooldownMs = 1000 },
 	function(playerId, impoundName)
 		local lot = Config.Impounds[impoundName]
 		if not lot then
-			Security.Flag(playerId, "htb_garage:getImpoundedVehicles", "unknown impound " .. impoundName)
+			Security.Flag(playerId, Ev("getImpoundedVehicles"), "unknown impound " .. impoundName)
 			return nil
 		end
 		if not Security.IsPlayerNear(playerId, lot.RetrievePoint.Pos, sec.InteractionDistance) then
-			Security.Flag(playerId, "htb_garage:getImpoundedVehicles", "opened impound " .. impoundName .. " from a distance")
+			Security.Flag(playerId, Ev("getImpoundedVehicles"), "opened impound " .. impoundName .. " from a distance")
 			return nil
 		end
 
@@ -1043,7 +1043,7 @@ local function freeImpoundParkingSpot(lot)
 end
 
 -- /ImpoundRelease: every vehicle held at any lot, for release staff; nil when refused.
-Security.RegisterCallback("htb_garage:getReleaseList", { cooldownMs = 1000 }, function(playerId)
+Security.RegisterCallback("getReleaseList", { cooldownMs = 1000 }, function(playerId)
 	if not isImpoundReleaseStaff(playerId) then
 		notify(playerId, _U("impound_release_not_auth"))
 		return
@@ -1072,10 +1072,10 @@ end)
 -- Release a held vehicle: park it, locked, at its lot. Answers the plate once it's parked;
 -- nil when refused.
 Security.RegisterCallback(
-	"htb_garage:release",
+	"release",
 	{ args = { "string", "string" }, cooldownMs = 2000 },
 	function(playerId, plate, vehicleType)
-		local eventName = "htb_garage:release"
+		local eventName = Ev("release")
 		if not isImpoundReleaseStaff(playerId) then
 			notify(playerId, _U("impound_release_not_auth"))
 			return
@@ -1195,24 +1195,3 @@ RegisterCommand("dumpVehicleInstances", function(source, args, raw)
 	end
 end, true)
 Security.DescribeCommand("dumpVehicleInstances", "htb_garage: print the vehicles out in the world (with debug on)", nil, true)
-
--- Console only. Restricted, so it isn't offered to players (the console may run anything).
-RegisterCommand("settime", function(source, args, raw)
-	if source ~= 0 then
-		print("This command must be run from the server console or RCON.")
-		return
-	end
-
-	local hour = tonumber(args[1]) or 12
-	local minute = tonumber(args[2]) or 0
-	local second = tonumber(args[3]) or 0
-
-	print(("→ Setting time to %02d:%02d:%02d"):format(hour, minute, second))
-	-- -1 sends to all clients
-	TriggerClientEvent("timeSync:updateTime", -1, hour, minute, second)
-end, true)
-Security.DescribeCommand("settime", "Set every player's game clock (server console)", {
-	{ name = "hour", help = "0-23" },
-	{ name = "minute", help = "0-59" },
-	{ name = "second", help = "0-59" },
-}, true)
